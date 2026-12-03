@@ -6,6 +6,8 @@ import { uid, ymd, localIso, toLocalInput, mealForTime, esc, guessEmoji, fmtTime
 import { scale, chips, nutritionInputs, readNutritionForm, line } from './nutrition.js';
 import { resizeImage } from './image.js';
 import { readPaprikaFile, fromPaprika, base64ToBlob } from './paprika.js';
+import { decodeClip, clipToHtml, sameUrl } from './clip.js';
+import { extractRecipe } from './recipeParse.js';
 
 const PORTIONS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3];
 const fmtX = (p) => ({ 0.25: '¼', 0.5: '½', 0.75: '¾', 1.5: '1½' }[p] || String(p)) + '×';
@@ -279,6 +281,48 @@ export async function addRecipeFromUrl(raw) {
   go(`#/recipe/${r.id}`);
 }
 
+/** A recipe sent by the "Save to Food Log" bookmark (see clip.js). */
+export async function receiveClip(data) {
+  let d;
+  try { d = await decodeClip(data); } catch (e) {
+    console.error(e);
+    toast('Couldn’t read what the bookmark sent. Try tapping it again.', { kind: 'warn' });
+    return;
+  }
+  const found = extractRecipe(clipToHtml(d), d.u);
+  if (!found) { toast('No recipe found on that page.', { kind: 'warn' }); return; }
+  const x = found.recipe;
+  const filled = Object.fromEntries(Object.entries(x).filter(([, v]) => v != null && v !== '' && !(Array.isArray(v) && !v.length)));
+  // Same page saved before (e.g. a link whose automatic import failed)? Fill that one in.
+  const existing = (await store.recipes()).find((r) => r.sourceUrl && sameUrl(r.sourceUrl, d.u));
+  if (existing && !['pending', 'failed'].includes(existing.import?.status) && existing.ingredients?.length) {
+    toast('Already in your recipe box', { actions: [{ label: 'Open', onClick: () => go(`#/recipe/${existing.id}`) }] });
+    go(`#/recipe/${existing.id}`);
+    return;
+  }
+  const base = existing || newRecipe({ sourceUrl: d.u });
+  const at = localIso();
+  const getPhoto = !base.image && filled.imageUrl && !store.api?.demo;
+  const r = {
+    ...base,
+    ...filled,
+    title: base.title || x.title || 'Untitled recipe',
+    tags: [...new Set([...(base.tags || []), ...(x.tags || [])])],
+    image: base.image || null,
+    sourceUrl: base.sourceUrl || d.u,
+    updatedAt: at,
+    import: found.partial
+      ? { ...base.import, status: 'failed', partial: true, via: 'bookmark', error: 'That page has no recipe data, only a title and photo.', at }
+      : { ...base.import, status: getPhoto ? 'photo' : 'done', via: 'bookmark', error: undefined, partial: undefined, at },
+  };
+  if (r.nutrition?.status !== 'analyzed') r.nutrition = { status: 'pending' };
+  await store.enqueue('recipe.put', { recipe: r });
+  toast(found.partial
+    ? 'Saved the title and photo. That page has no recipe data, so tap Edit to add the rest.'
+    : `Saved <b>${esc(r.title)}</b>${existing ? ' (filled in the one that failed)' : ''}`, { kind: found.partial ? 'warn' : '', duration: 6000 });
+  go(`#/recipe/${r.id}`);
+}
+
 export function addRecipeSheet() {
   const s = sheet(`
     <h2>Add a recipe</h2>
@@ -293,7 +337,7 @@ export function addRecipeSheet() {
       <button class="btn soft lg" data-hand>${icon('type')} Write one by hand</button>
       <button class="btn soft lg" data-paprika>${icon('upload')} Import from Paprika</button>
     </div>
-    <p class="hint">Tip: in Chrome tap <b>Share</b> on any recipe page and pick <b>Food Log</b>.</p>`);
+    <p class="hint">Tip: in Chrome tap <b>Share</b> on any recipe page and pick <b>Food Log</b>. Site blocks imports? Use the <b>Save to Food Log</b> bookmark (set it up under <b>More</b>).</p>`);
   const form = s.el.querySelector('form');
   form.addEventListener('submit', (e) => { e.preventDefault(); s.close(); addRecipeFromUrl(form.url.value); });
   s.el.querySelector('[data-paste]').addEventListener('click', async () => {

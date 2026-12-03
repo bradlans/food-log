@@ -3,7 +3,7 @@
 import { store } from './store.js';
 import { icon, toast, go, syncPill } from './ui.js';
 import { getConn, connect } from './conn.js';
-import { addRecipeFromUrl, openCamera } from './actions.js';
+import { addRecipeFromUrl, openCamera, receiveClip } from './actions.js';
 import { homeView } from './views/home.js';
 import { logView } from './views/log.js';
 import { recipesView } from './views/recipes.js';
@@ -34,6 +34,13 @@ function routePath() { return (location.hash || '#/').slice(1) || '/'; }
 
 async function render({ soft = false } = {}) {
   const path = routePath();
+  if (path.startsWith('/clip/')) {
+    // Sent by the "Save to Food Log" bookmark. Drop the data from the address bar first.
+    history.replaceState(null, '', location.pathname + location.search + '#/recipes');
+    if (!getConn()) { toast('Connect Food Log first, then tap the bookmark again.', { kind: 'warn' }); location.hash = '#/setup'; return; }
+    await receiveClip(path.slice(6));
+    return render();
+  }
   if (!getConn() && path !== '/setup') { location.hash = '#/setup'; return; }
   let view = null, params = [];
   for (const [re, fn] of routes) {

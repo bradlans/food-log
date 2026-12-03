@@ -18,6 +18,7 @@ A personal, phone-first food log and recipe box aimed at lowering LDL: it tracks
    - Permissions → Repository permissions → **Contents: Read and write** (nothing else)
 2. On the phone, open <https://bradlans.github.io/food-log/> in Chrome, paste the token, tap **Connect**.
 3. Chrome menu ⋮ → **Add to Home screen** / **Install app**. Once installed, *Share* on any recipe page in Chrome lists **Food Log**, which saves the recipe.
+4. For sites that block automatic imports (Allrecipes and friends), set up the **Save to Food Log** bookmark: *More → Save recipes from Chrome* has a copy button and the steps. On a recipe page, type `Save to Food Log` in the address bar and tap the bookmark; it reads the recipe from the page you have open and saves it.
 
 The token is stored only in that phone's browser storage. Tap *More → Disconnect* to remove it.
 
@@ -31,7 +32,9 @@ js/app.js         routing, tab bar, share target
 js/store.js       offline outbox + sync (one commit per flush, retries on conflicts)
 js/gh.js          GitHub Git Data API client
 js/mock.js        demo mode (fake repo in the browser)
-js/actions.js     logging, favorites, recipes, Paprika import
+js/actions.js     logging, favorites, recipes, Paprika import, bookmark clips
+js/clip.js        the Save to Food Log bookmark (code + decoding)
+js/recipeParse.js copy of the data repo's tools/recipe-parse.mjs
 js/views/*.js     screens
 ```
 

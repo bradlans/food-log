@@ -52,7 +52,7 @@ export async function recipeView([id]) {
 
   <article class="recipe">
     ${importing ? `<div class="importing-card">${icon('refresh', 20, 'spin')}<div><b>Importing from ${esc(hostOf(r.sourceUrl))}…</b><p>Usually under a minute. You can leave this page.</p></div></div>` : ''}
-    ${failed ? `<div class="importing-card warn">${icon('cloudOff', 20)}<div><b>Couldn’t import automatically</b><p>${esc(r.import.error || '')} Claude will import it at your next food-log check, or tap Edit to fill it in.</p></div></div>` : ''}
+    ${failed ? `<div class="importing-card warn">${icon('cloudOff', 20)}<div><b>Couldn’t import automatically</b><p>${esc(r.import.error || '')} ${r.import.partial ? 'Tap Edit to fill it in.' : 'Open the recipe in Chrome and tap your <b>Save to Food Log</b> bookmark, or Claude will import it at your next food-log check, or tap Edit.'}</p></div></div>` : ''}
     <h1>${esc(r.title || (importing ? 'Fetching recipe…' : 'Untitled recipe'))}</h1>
     ${r.sourceUrl ? `<a class="source" href="${esc(r.sourceUrl)}" target="_blank" rel="noopener">${icon('external', 14)} ${esc(r.sourceName || hostOf(r.sourceUrl))}</a>` : ''}
     ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ''}

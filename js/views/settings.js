@@ -4,6 +4,7 @@ import { esc, fmtAgo } from '../util.js';
 import { pickPaprika } from '../actions.js';
 import { getConn, connect, DEFAULT_CONN } from '../conn.js';
 import { GitHubApi } from '../gh.js';
+import { bookmarkletCode } from '../clip.js';
 
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
 
@@ -86,6 +87,7 @@ export async function settingsView() {
   const c = getConn() || {};
   const goals = await store.goals();
   const n = store.outbox.length;
+  const bm = bookmarkletCode(new URL('./', location.href).href);
   const html = `
   <header class="top"><div><p class="eyebrow">Settings</p><h1>More</h1></div>${syncPill()}</header>
 
@@ -122,6 +124,19 @@ export async function settingsView() {
     <p class="muted small">Claude pulls <b>${esc(c.owner || 'you')}/${esc(c.repo || 'food-log-data')}</b>, estimates everything marked pending, writes a note on each entry and a daily summary, then pushes it back. Pull down or tap Sync to see it here.</p>
   </section>
 
+  <details class="card" ${location.hash.includes('bookmark') ? 'open' : ''}>
+    <summary><h2>${icon('bookmark', 20)} Save recipes from Chrome</h2></summary>
+    <p class="muted">For sites that block automatic imports (Allrecipes, Serious Eats, Budget Bytes…). The bookmark reads the recipe from the page you already have open, the way Paprika does.</p>
+    <ol class="howto">
+      <li>Tap <b>Copy bookmark code</b> below.</li>
+      <li>In Chrome, open any page, tap <b>⋮</b> then <b>☆</b> to bookmark it, then tap <b>Edit</b>.</li>
+      <li>Name it <b>Save to Food Log</b>. Clear the URL box, paste the code, and save.</li>
+      <li>On a recipe page, tap the address bar, type <b>Save to Food Log</b>, and tap the bookmark in the suggestions.</li>
+    </ol>
+    <button class="btn primary block" data-act="copyBm">${icon('clipboard', 18)} Copy bookmark code</button>
+    <p class="hint">On a computer, drag this to the bookmarks bar: <a class="link" data-bm href="${esc(bm)}">Save to Food Log</a></p>
+  </details>
+
   <section class="card links">
     <a href="#/favorites">${icon('star', 20)}<span>Manage favorites</span>${icon('right', 18)}</a>
     <button data-act="paprika">${icon('upload', 20)}<span>Import Paprika recipes</span>${icon('right', 18)}</button>
@@ -146,6 +161,7 @@ export async function settingsView() {
     live: true,
     mount(el) {
       el.querySelector('[data-conn]').addEventListener('submit', (e) => { e.preventDefault(); submitConn(e.target); });
+      el.querySelector('[data-bm]').addEventListener('click', (e) => { e.preventDefault(); toast('Drag it to your bookmarks bar, or use Copy on a phone.'); });
       el.querySelector('[data-goals]').addEventListener('submit', async (e) => {
         e.preventDefault();
         const f = e.target;
@@ -156,6 +172,10 @@ export async function settingsView() {
       bind(el, {
         sync: async () => { await store.sync(); toast(store.error ? esc(store.error.message) : 'Up to date', { kind: store.error ? 'warn' : '' }); },
         paprika: () => pickPaprika(),
+        copyBm: async () => {
+          try { await navigator.clipboard.writeText(bm); toast('Copied. Now paste it as the bookmark’s URL.'); }
+          catch { prompt('Copy this, then paste it as the bookmark’s URL:', bm); }
+        },
         install: () => {
           if (window.deferredInstall) { window.deferredInstall.prompt(); window.deferredInstall = null; }
           else toast('In Chrome, tap ⋮ then <b>Add to Home screen</b> (or <b>Install app</b>).', { duration: 8000 });

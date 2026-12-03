@@ -1,10 +1,10 @@
 // Offline app shell. Bump VERSION when shipping changes.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = `foodlog-${VERSION}`;
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/actions.js', 'js/conn.js', 'js/db.js', 'js/gh.js', 'js/image.js', 'js/ingredients.js',
-  'js/mock.js', 'js/nutrition.js', 'js/paprika.js', 'js/seed.js', 'js/store.js', 'js/ui.js', 'js/util.js',
+  'js/app.js', 'js/actions.js', 'js/clip.js', 'js/conn.js', 'js/db.js', 'js/gh.js', 'js/image.js', 'js/ingredients.js',
+  'js/mock.js', 'js/nutrition.js', 'js/paprika.js', 'js/recipeParse.js', 'js/seed.js', 'js/store.js', 'js/ui.js', 'js/util.js',
   'js/views/favorites.js', 'js/views/home.js', 'js/views/log.js', 'js/views/recipe.js', 'js/views/recipeEdit.js',
   'js/views/recipes.js', 'js/views/settings.js', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
