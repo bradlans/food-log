@@ -80,7 +80,7 @@ export function fromPaprika(p) {
     yield: p.servings || '',
     prepMin: parseMinutes(p.prep_time),
     cookMin: parseMinutes(p.cook_time),
-    totalMin: parseMinutes(p.total_time),
+    totalMin: parseMinutes(p.total_time) || (parseMinutes(p.prep_time) || 0) + (parseMinutes(p.cook_time) || 0) || null,
     ingredients: lines(p.ingredients),
     steps: lines(p.directions),
     tags: (p.categories || []).map((c) => String(c).toLowerCase()),
