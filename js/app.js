@@ -1,0 +1,139 @@
+// App shell: routing, tab bar, re-rendering on data changes, share target.
+
+import { store } from './store.js';
+import { icon, toast, go, syncPill } from './ui.js';
+import { getConn, connect } from './conn.js';
+import { addRecipeFromUrl, openCamera } from './actions.js';
+import { homeView } from './views/home.js';
+import { logView } from './views/log.js';
+import { recipesView } from './views/recipes.js';
+import { recipeView } from './views/recipe.js';
+import { recipeEditView } from './views/recipeEdit.js';
+import { favoritesView } from './views/favorites.js';
+import { settingsView, setupView } from './views/settings.js';
+
+const routes = [
+  [/^\/?$/, homeView],
+  [/^\/log(?:\/(\d{4}-\d{2}-\d{2}))?$/, logView],
+  [/^\/recipes$/, recipesView],
+  [/^\/recipe\/new$/, recipeEditView],
+  [/^\/recipe\/([^/]+)\/edit$/, recipeEditView],
+  [/^\/recipe\/([^/]+)$/, recipeView],
+  [/^\/favorites$/, favoritesView],
+  [/^\/settings$/, settingsView],
+  [/^\/setup$/, setupView],
+];
+
+const viewEl = document.getElementById('view');
+const tabbar = document.getElementById('tabbar');
+let current = null; // {path, html, live}
+let renderSeq = 0;
+let deferred = false;
+
+function routePath() { return (location.hash || '#/').slice(1) || '/'; }
+
+async function render({ soft = false } = {}) {
+  const path = routePath();
+  if (!getConn() && path !== '/setup') { location.hash = '#/setup'; return; }
+  let view = null, params = [];
+  for (const [re, fn] of routes) {
+    const m = re.exec(path);
+    if (m) { view = fn; params = m.slice(1); break; }
+  }
+  if (!view) { location.hash = '#/'; return; }
+  const seq = ++renderSeq;
+  let out;
+  try { out = await view(params); } catch (e) {
+    console.error(e);
+    out = { html: `<div class="empty">${icon('cloudOff', 34)}<h3>Couldn’t load this</h3><p>${e.message}</p><button class="btn soft" onclick="location.reload()">Reload</button></div>`, tab: null };
+  }
+  if (seq !== renderSeq) return; // a newer render started
+  const samePage = current && current.path === path;
+  if (soft && samePage && current.html === out.html) return;
+  const y = scrollY;
+  // Fresh root each render so event listeners never pile up.
+  const page = document.createElement('div');
+  page.className = 'page';
+  page.innerHTML = out.html;
+  viewEl.replaceChildren(page);
+  out.mount?.(page);
+  current = { path, html: out.html, live: out.live !== false };
+  document.body.dataset.route = path.split('/')[1] || 'home';
+  tabbar.hidden = out.tab === null || path === '/setup';
+  tabbar.querySelectorAll('[data-tab]').forEach((a) => a.classList.toggle('on', a.dataset.tab === out.tab));
+  if (samePage) scrollTo(0, y);
+  else scrollTo(0, 0);
+}
+
+// Re-render when data changes, but never while you're typing in a field.
+function softRender() {
+  if (!current?.live) return;
+  const a = document.activeElement;
+  if (a && viewEl.contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) {
+    if (!deferred) { deferred = true; a.addEventListener('blur', () => { deferred = false; softRender(); }, { once: true }); }
+    return;
+  }
+  render({ soft: true });
+}
+window.rerender = () => render({ soft: true });
+
+store.addEventListener('change', softRender);
+store.addEventListener('status', () => {
+  document.querySelectorAll('.sync-pill').forEach((p) => { p.outerHTML = syncPill(); });
+});
+addEventListener('hashchange', () => render());
+
+// Tab bar
+tabbar.innerHTML = `
+  <a href="#/" data-tab="home">${icon('star', 23)}<span>Favorites</span></a>
+  <a href="#/log" data-tab="log">${icon('list', 23)}<span>Log</span></a>
+  <button class="tab-cam" data-cam aria-label="Snap a meal">${icon('camera', 28)}</button>
+  <a href="#/recipes" data-tab="recipes">${icon('book', 23)}<span>Recipes</span></a>
+  <a href="#/settings" data-tab="more">${icon('sliders', 23)}<span>More</span></a>`;
+tabbar.querySelector('[data-cam]').addEventListener('click', () => openCamera());
+tabbar.querySelector('[data-tab="log"]').addEventListener('click', (e) => {
+  if (location.hash.startsWith('#/log')) { e.preventDefault(); go('#/log'); }
+});
+
+// Pull down to sync
+let pullY = null;
+addEventListener('touchstart', (e) => { pullY = scrollY <= 0 && !document.body.classList.contains('noscroll') ? e.touches[0].clientY : null; }, { passive: true });
+addEventListener('touchmove', (e) => {
+  if (pullY == null) return;
+  const d = e.touches[0].clientY - pullY;
+  document.body.style.setProperty('--pull', `${Math.max(0, Math.min(d, 120))}px`);
+  document.body.classList.toggle('pulling', d > 10);
+  document.body.classList.toggle('pull-ready', d > 90);
+}, { passive: true });
+addEventListener('touchend', async () => {
+  const ready = document.body.classList.contains('pull-ready');
+  document.body.classList.remove('pulling', 'pull-ready');
+  document.body.style.removeProperty('--pull');
+  pullY = null;
+  if (ready) { store.resetPoll(); await store.sync(); }
+});
+
+// Install prompt (Android Chrome)
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.deferredInstall = e; });
+
+// Shared from another app (Android share sheet) → save the recipe link
+async function handleShare() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('url') && !q.has('text') && !q.has('title')) return;
+  const text = [q.get('url'), q.get('text'), q.get('title')].filter(Boolean).join(' ');
+  history.replaceState(null, '', location.pathname + location.hash);
+  const url = (text.match(/https?:\/\/[^\s"'<>]+/) || [])[0];
+  if (!url) { toast('Nothing to save from that share.', { kind: 'warn' }); return; }
+  if (!getConn()) { toast('Connect your data repo first.', { kind: 'warn' }); return; }
+  await addRecipeFromUrl(url);
+}
+
+async function boot() {
+  const c = getConn();
+  if (c) await connect(c);
+  await render();
+  await handleShare();
+  if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
+boot();

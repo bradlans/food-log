@@ -1,0 +1,197 @@
+import { store } from '../store.js';
+import { icon, bind, hydratePhotos, emptyState, hearts, toast, go, sheet } from '../ui.js';
+import { esc, hostOf, fmtMinutes } from '../util.js';
+import { rating, chips } from '../nutrition.js';
+import { scaleLine, isHeader, headerText, formatNum } from '../ingredients.js';
+import { logRecipeSheet, favoriteSheet } from '../actions.js';
+import { recipeThumb } from './recipes.js';
+
+const state = {}; // per-recipe UI state: {servings, checked:Set, done:Set}
+
+function st(r) {
+  if (!state[r.id]) state[r.id] = { servings: r.servings || null, checked: new Set(), done: new Set() };
+  return state[r.id];
+}
+
+function ingredientList(r, factor, s, { interactive = true } = {}) {
+  return (r.ingredients || []).map((line, i) => {
+    if (isHeader(line)) return `<li class="ing-head">${esc(headerText(line))}</li>`;
+    const { qty, rest } = scaleLine(line, factor);
+    const on = s.checked.has(i);
+    return `<li class="ing ${on ? 'on' : ''}" ${interactive ? `data-act="ing" data-i="${i}"` : ''}>
+      <span class="box">${icon('check', 14)}</span><span>${qty ? `<b>${esc(qty)}</b> ${esc(rest.trimStart())}` : esc(rest)}</span></li>`;
+  }).join('');
+}
+
+export async function recipeView([id]) {
+  const r = await store.recipe(id);
+  if (!r) return { html: `<header class="top"><a class="icon-btn" href="#/recipes">${icon('left', 24)}</a></header>${emptyState('book', 'Recipe not found', 'It may have been deleted.')}`, tab: 'recipes' };
+  const s = st(r);
+  if (s.servings == null && r.servings) s.servings = r.servings;
+  const factor = r.servings && s.servings ? s.servings / r.servings : 1;
+  const importing = r.import?.status === 'pending';
+  const failed = r.import?.status === 'failed';
+  if (importing) store.pollSoon();
+  const nut = r.nutrition || { status: 'pending' };
+  const per = nut.status === 'analyzed' ? nut.perServing : null;
+  const rt = per ? rating(per) : null;
+  const stepsNoHeaders = (r.steps || []).filter((x) => !isHeader(x));
+  const hasImg = r.image || r.imageUrl;
+
+  const html = `
+  <div class="rhero ${hasImg ? '' : 'noimg'}">
+    ${recipeThumb(r, 'rhero-img')}
+    <div class="rhero-bar">
+      <a class="icon-btn glass" href="#/recipes" aria-label="Back">${icon('left', 24)}</a>
+      <div class="row gap">
+        <button class="icon-btn glass ${r.favorite ? 'starred' : ''}" data-act="star" aria-label="Favorite">${icon('star', 22)}</button>
+        <a class="icon-btn glass" href="#/recipe/${esc(r.id)}/edit" aria-label="Edit">${icon('pencil', 20)}</a>
+      </div>
+    </div>
+  </div>
+
+  <article class="recipe">
+    ${importing ? `<div class="importing-card">${icon('refresh', 20, 'spin')}<div><b>Importing from ${esc(hostOf(r.sourceUrl))}…</b><p>Usually under a minute. You can leave this page.</p></div></div>` : ''}
+    ${failed ? `<div class="importing-card warn">${icon('cloudOff', 20)}<div><b>Couldn’t import automatically</b><p>${esc(r.import.error || '')} Claude will import it at your next food-log check, or tap Edit to fill it in.</p></div></div>` : ''}
+    <h1>${esc(r.title || (importing ? 'Fetching recipe…' : 'Untitled recipe'))}</h1>
+    ${r.sourceUrl ? `<a class="source" href="${esc(r.sourceUrl)}" target="_blank" rel="noopener">${icon('external', 14)} ${esc(r.sourceName || hostOf(r.sourceUrl))}</a>` : ''}
+    ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ''}
+
+    <div class="facts">
+      ${r.prepMin ? `<div><small>Prep</small><b>${fmtMinutes(r.prepMin)}</b></div>` : ''}
+      ${r.cookMin ? `<div><small>Cook</small><b>${fmtMinutes(r.cookMin)}</b></div>` : ''}
+      ${r.totalMin ? `<div><small>Total</small><b>${fmtMinutes(r.totalMin)}</b></div>` : ''}
+      ${r.servings ? `<div><small>Serves</small><b>${formatNum(r.servings)}</b></div>` : r.yield ? `<div><small>Yield</small><b>${esc(r.yield)}</b></div>` : ''}
+    </div>
+
+    <section class="card heart-card ${rt ? rt.level : 'pending'}">
+      ${per ? `
+        <div class="heart-top"><div><small>Cholesterol-friendly</small>${hearts(rt)}</div><small class="muted">per serving</small></div>
+        <div class="nchips">${chips(per)}</div>
+        ${nut.note ? `<p class="claude-line">${icon('sparkles', 14)} ${esc(nut.note)}</p>` : ''}
+        ${nut.swaps?.length ? `<div class="swaps"><b>Easy swaps</b><ul>${nut.swaps.map((x) => `<li>${icon('leaf', 15)}<span>${esc(x)}</span></li>`).join('')}</ul></div>` : ''}`
+      : nut.status === 'pending' ? `<div class="heart-top"><div><small>Cholesterol-friendly</small><b class="pending-text">${icon('hourglass', 15)} Nutrition pending</b></div></div>
+        <p class="muted small">Claude analyzes it at your next “check my food log”.</p>`
+      : `<div class="heart-top"><div><small>Cholesterol-friendly</small><b class="pending-text">Not analyzed</b></div>
+        <button class="btn soft sm" data-act="analyze">${icon('sparkles', 16)} Ask Claude</button></div>`}
+    </section>
+
+    <div class="action-row">
+      <button class="btn primary lg grow" data-act="log">${icon('plus', 20)} Log a serving</button>
+      <button class="btn soft lg" data-act="cook" ${stepsNoHeaders.length ? '' : 'disabled'}>${icon('play', 18)} Cook</button>
+      <button class="btn soft lg" data-act="fav" aria-label="Save as favorite">${icon('grid', 18)}</button>
+    </div>
+
+    ${r.ingredients?.length ? `
+    <section>
+      <div class="section-head"><h2>Ingredients</h2>
+        ${r.servings ? `<div class="scaler">
+          <button class="icon-btn sm" data-act="less" aria-label="Fewer servings">${icon('minus', 18)}</button>
+          <span><b>${formatNum(s.servings)}</b> ${s.servings === 1 ? 'serving' : 'servings'}</span>
+          <button class="icon-btn sm" data-act="more" aria-label="More servings">${icon('plus', 18)}</button>
+        </div>` : ''}
+      </div>
+      ${factor !== 1 ? `<p class="hint top">Scaled ×${formatNum(factor)} · <button class="link" data-act="reset">reset</button></p>` : ''}
+      <ul class="ingredients">${ingredientList(r, factor, s)}</ul>
+    </section>` : ''}
+
+    ${r.steps?.length ? `
+    <section>
+      <div class="section-head"><h2>Steps</h2></div>
+      <ol class="steps">${(() => { let n = 0; return r.steps.map((line, i) => isHeader(line)
+        ? `<li class="step-head">${esc(headerText(line))}</li>`
+        : `<li class="step ${s.done.has(i) ? 'done' : ''}" data-act="step" data-i="${i}"><span class="num">${++n}</span><p>${esc(line)}</p></li>`).join(''); })()}</ol>
+    </section>` : ''}
+
+    ${r.notes ? `<section><div class="section-head"><h2>Notes</h2></div><p class="notes">${esc(r.notes).replace(/\n/g, '<br>')}</p></section>` : ''}
+    ${r.tags?.length ? `<div class="tags">${r.tags.map((t) => `<span class="tag">${icon('tag', 13)} ${esc(t)}</span>`).join('')}</div>` : ''}
+  </article>`;
+
+  return {
+    html,
+    tab: 'recipes',
+    mount(el) {
+      hydratePhotos(el);
+      bind(el, {
+        star: async () => { await store.enqueue('recipe.update', { id: r.id, patch: { favorite: !r.favorite } }); },
+        log: () => logRecipeSheet(r),
+        fav: () => {
+          if (!per) { toast('Favorites need nutrition. It’ll be ready after Claude analyzes this recipe.', { kind: 'warn' }); return; }
+          favoriteSheet(null, { fromRecipe: r });
+        },
+        analyze: async () => { await store.enqueue('recipe.update', { id: r.id, patch: { nutrition: { status: 'pending' } } }); toast('Queued for Claude'); },
+        less: () => { s.servings = Math.max(0.5, (s.servings || 1) - (s.servings <= 2 ? 0.5 : 1)); window.rerender(); },
+        more: () => { s.servings = (s.servings || 1) + (s.servings < 2 ? 0.5 : 1); window.rerender(); },
+        reset: () => { s.servings = r.servings; window.rerender(); },
+        ing: (li) => { const i = +li.dataset.i; s.checked.has(i) ? s.checked.delete(i) : s.checked.add(i); li.classList.toggle('on'); },
+        step: (li) => { const i = +li.dataset.i; s.done.has(i) ? s.done.delete(i) : s.done.add(i); li.classList.toggle('done'); },
+        cook: () => cookMode(r, factor, s),
+      });
+    },
+  };
+}
+
+// ---------- cooking mode ----------
+
+async function cookMode(r, factor, s) {
+  const steps = (r.steps || []).filter((x) => !isHeader(x));
+  let i = 0;
+  let lock = null;
+  const wake = async () => {
+    try { lock = await navigator.wakeLock?.request('screen'); if (wrap.isConnected) draw(); } catch { /* not supported */ }
+  };
+  const onVis = () => { if (!document.hidden) wake(); };
+  document.addEventListener('visibilitychange', onVis);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'cook';
+  document.getElementById('overlays').appendChild(wrap);
+  document.body.classList.add('noscroll');
+  history.pushState({ cook: true }, '');
+
+  const draw = () => {
+    wrap.innerHTML = `
+      <div class="cook-top">
+        <button class="icon-btn glass" data-c="close" aria-label="Close">${icon('x', 26)}</button>
+        <div class="cook-title"><small>${lock ? '☀ Screen stays on' : 'Cooking'}</small><b>${esc(r.title)}</b></div>
+        <button class="icon-btn glass" data-c="ings" aria-label="Ingredients">${icon('list', 24)}</button>
+      </div>
+      <div class="cook-progress"><i style="width:${((i + 1) / steps.length) * 100}%"></i></div>
+      <div class="cook-step"><span class="cook-num">Step ${i + 1} of ${steps.length}</span><p>${esc(steps[i])}</p></div>
+      <div class="cook-nav">
+        <button class="btn glass xl" data-c="prev" ${i === 0 ? 'disabled' : ''}>${icon('left', 26)} Back</button>
+        ${i < steps.length - 1 ? `<button class="btn primary xl" data-c="next">Next ${icon('right', 26)}</button>` : `<button class="btn primary xl" data-c="close">${icon('check', 24)} Done</button>`}
+      </div>`;
+  };
+  draw();
+  wake();
+  const close = () => {
+    removeEventListener('popstate', onPop);
+    document.removeEventListener('visibilitychange', onVis);
+    lock?.release?.().catch(() => {});
+    wrap.remove();
+    document.body.classList.remove('noscroll');
+  };
+  const onPop = () => { if (!history.state?.cook) close(); };
+  addEventListener('popstate', onPop);
+  wrap.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-c]');
+    if (!b) return;
+    const c = b.dataset.c;
+    if (c === 'next' && i < steps.length - 1) { i++; draw(); }
+    if (c === 'prev' && i > 0) { i--; draw(); }
+    if (c === 'close') { close(); history.back(); }
+    if (c === 'ings') {
+      sheet(`<h2>Ingredients</h2><ul class="ingredients big">${ingredientList(r, factor, s, { interactive: false })}</ul>`, { cls: 'cook-sheet' });
+    }
+  });
+  let x0 = null;
+  wrap.addEventListener('touchstart', (e) => (x0 = e.touches[0].clientX), { passive: true });
+  wrap.addEventListener('touchend', (e) => {
+    if (x0 == null) return;
+    const dx = e.changedTouches[0].clientX - x0;
+    x0 = null;
+    if (dx < -60 && i < steps.length - 1) { i++; draw(); }
+    if (dx > 60 && i > 0) { i--; draw(); }
+  });
+}

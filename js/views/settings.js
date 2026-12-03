@@ -1,0 +1,182 @@
+import { store } from '../store.js';
+import { icon, bind, toast, confirmDialog, go, syncPill } from '../ui.js';
+import { esc, fmtAgo } from '../util.js';
+import { pickPaprika } from '../actions.js';
+import { getConn, connect, DEFAULT_CONN } from '../conn.js';
+import { GitHubApi } from '../gh.js';
+
+const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
+
+function connForm(c, { submitLabel }) {
+  return `
+  <form class="stack" data-conn>
+    <div class="row gap">
+      <label class="field grow"><span>GitHub user</span><input name="owner" value="${esc(c.owner)}" autocapitalize="off" autocomplete="off" required></label>
+      <label class="field grow"><span>Data repo</span><input name="repo" value="${esc(c.repo)}" autocapitalize="off" autocomplete="off" required></label>
+    </div>
+    <label class="field"><span>Access token</span><input name="token" type="password" value="${esc(c.token || '')}" placeholder="github_pat_…" autocomplete="off" required></label>
+    <button class="btn primary xl" type="submit">${icon('github', 20)} ${submitLabel}</button>
+  </form>`;
+}
+
+async function submitConn(form) {
+  const c = { mode: 'github', owner: form.owner.value.trim(), repo: form.repo.value.trim(), branch: 'main', token: form.token.value.trim() };
+  const btn = form.querySelector('button[type=submit]');
+  btn.disabled = true;
+  btn.innerHTML = `${icon('refresh', 20, 'spin')} Checking…`;
+  try {
+    const info = await new GitHubApi(c).check();
+    if (!info.canPush) throw new Error('This token can read but not write. Give it Contents: Read and write.');
+    const prev = getConn();
+    if (prev?.mode === 'demo' || (prev && (prev.owner !== c.owner || prev.repo !== c.repo))) {
+      if (store.outbox.length && prev?.mode !== 'demo') {
+        if (!(await confirmDialog({ title: 'Discard unsynced changes?', message: `${store.outbox.length} changes for the old repo haven't synced.`, confirm: 'Discard' }))) throw new Error('Cancelled');
+      }
+      await store.clearLocal();
+    }
+    await connect(c);
+    toast(`Connected to <b>${esc(info.fullName)}</b>${info.private ? '' : ' · ⚠ this repo is public'}`);
+    go('#/');
+  } catch (e) {
+    toast(esc(e.message), { kind: 'warn', duration: 7000 });
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `${icon('github', 20)} Connect`;
+  }
+}
+
+const tokenSteps = `
+  <ol class="howto">
+    <li>Open <a href="${TOKEN_URL}" target="_blank" rel="noopener">GitHub → New fine-grained token ${icon('external', 13)}</a> and sign in.</li>
+    <li>Name it <b>Food Log phone</b>. Expiration: <b>1 year</b> (or longer).</li>
+    <li>Repository access: <b>Only select repositories</b> → <b>food-log-data</b>.</li>
+    <li>Permissions → Repository → <b>Contents: Read and write</b>. Leave everything else.</li>
+    <li>Generate, copy the token, and paste it below. It stays on this phone only.</li>
+  </ol>`;
+
+export async function setupView() {
+  const c = { ...DEFAULT_CONN, ...(getConn() || {}) };
+  const html = `
+  <div class="setup">
+    <div class="setup-hero">
+      <div class="logo-mark">${icon('leaf', 34)}</div>
+      <h1>Food Log</h1>
+      <p>Snap meals in seconds. Claude does the nutrition later, focused on <b>saturated fat</b> and <b>fiber</b>.</p>
+    </div>
+    <section class="card">
+      <h2>Connect your data repo</h2>
+      <p class="muted">Your log, photos and recipes are saved as files in your private GitHub repo, so Claude can read and update them.</p>
+      ${tokenSteps}
+      ${connForm(c, { submitLabel: 'Connect' })}
+    </section>
+    <button class="btn ghost block" data-act="demo">${icon('play', 18)} Just try it (demo, stays on this phone)</button>
+  </div>`;
+  return {
+    html,
+    tab: null,
+    live: false,
+    mount(el) {
+      el.querySelector('[data-conn]').addEventListener('submit', (e) => { e.preventDefault(); submitConn(e.target); });
+      bind(el, { demo: async () => { await connect({ mode: 'demo' }); toast('Demo mode · nothing leaves this phone'); go('#/'); } });
+    },
+  };
+}
+
+export async function settingsView() {
+  const c = getConn() || {};
+  const goals = await store.goals();
+  const n = store.outbox.length;
+  const html = `
+  <header class="top"><div><p class="eyebrow">Settings</p><h1>More</h1></div>${syncPill()}</header>
+
+  <section class="card">
+    <div class="section-head tight"><h2>${icon('cloud', 20)} Sync</h2><button class="btn soft sm" data-act="sync">${icon('refresh', 16)} Sync now</button></div>
+    <dl class="kv">
+      <dt>Data</dt><dd>${c.mode === 'demo' ? 'Demo (this phone only)' : `${esc(c.owner)}/${esc(c.repo)}`}</dd>
+      <dt>Last sync</dt><dd>${fmtAgo(store.lastSync)}</dd>
+      <dt>Waiting to upload</dt><dd>${n ? `<b>${n}</b> change${n > 1 ? 's' : ''}` : 'Nothing'}</dd>
+      ${store.error ? `<dt>Last problem</dt><dd class="warn-text">${esc(store.error.message)}</dd>` : ''}
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>${icon('heart', 20)} Daily goals</h2>
+    <form class="stack" data-goals>
+      <div class="row gap">
+        <label class="field grow"><span>Sat fat max (g)</span><input name="satFatMax" type="number" inputmode="decimal" step="any" value="${goals.satFatMax}"></label>
+        <label class="field grow"><span>Fiber min (g)</span><input name="fiberMin" type="number" inputmode="decimal" step="any" value="${goals.fiberMin}"></label>
+      </div>
+      <div class="row gap">
+        <label class="field grow"><span>Soluble fiber (g)</span><input name="solubleFiberMin" type="number" inputmode="decimal" step="any" value="${goals.solubleFiberMin ?? ''}"></label>
+        <label class="field grow"><span>Calories</span><input name="kcal" type="number" inputmode="numeric" value="${goals.kcal ?? ''}" placeholder="optional"></label>
+        <label class="field grow"><span>Protein (g)</span><input name="protein" type="number" inputmode="numeric" value="${goals.protein ?? ''}" placeholder="optional"></label>
+      </div>
+      <button class="btn soft" type="submit">${icon('check', 18)} Save goals</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>${icon('sparkles', 20)} Claude review</h2>
+    <p>When you're ready, open Claude Code and say:</p>
+    <p class="quote">“Check my food log.”</p>
+    <p class="muted small">Claude pulls <b>${esc(c.owner || 'you')}/${esc(c.repo || 'food-log-data')}</b>, estimates everything marked pending, writes a note on each entry and a daily summary, then pushes it back. Pull down or tap Sync to see it here.</p>
+  </section>
+
+  <section class="card links">
+    <a href="#/favorites">${icon('star', 20)}<span>Manage favorites</span>${icon('right', 18)}</a>
+    <button data-act="paprika">${icon('upload', 20)}<span>Import Paprika recipes</span>${icon('right', 18)}</button>
+    <button data-act="install">${icon('home', 20)}<span>Add to home screen</span>${icon('right', 18)}</button>
+  </section>
+
+  <details class="card">
+    <summary><h2>${icon('github', 20)} GitHub connection</h2></summary>
+    ${tokenSteps}
+    ${connForm({ ...DEFAULT_CONN, ...c }, { submitLabel: 'Save connection' })}
+  </details>
+
+  <section class="card danger-zone">
+    <button class="btn ghost block" data-act="clear">${icon('refresh', 18)} Re-download everything</button>
+    <button class="btn danger-ghost block" data-act="disconnect">${icon('x', 18)} Disconnect this phone</button>
+  </section>
+  <p class="hint center">Food Log · data lives in your GitHub repo</p>`;
+
+  return {
+    html,
+    tab: 'more',
+    live: true,
+    mount(el) {
+      el.querySelector('[data-conn]').addEventListener('submit', (e) => { e.preventDefault(); submitConn(e.target); });
+      el.querySelector('[data-goals]').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const v = (x) => (f[x].value === '' ? null : Number(f[x].value));
+        await store.enqueue('config.update', { patch: { goals: { satFatMax: v('satFatMax') ?? 15, fiberMin: v('fiberMin') ?? 30, solubleFiberMin: v('solubleFiberMin'), kcal: v('kcal'), protein: v('protein') } } });
+        toast('Goals saved');
+      });
+      bind(el, {
+        sync: async () => { await store.sync(); toast(store.error ? esc(store.error.message) : 'Up to date', { kind: store.error ? 'warn' : '' }); },
+        paprika: () => pickPaprika(),
+        install: () => {
+          if (window.deferredInstall) { window.deferredInstall.prompt(); window.deferredInstall = null; }
+          else toast('In Chrome, tap ⋮ then <b>Add to Home screen</b> (or <b>Install app</b>).', { duration: 8000 });
+        },
+        clear: async () => {
+          if (await confirmDialog({ title: 'Re-download everything?', message: 'Clears this phone’s cache and fetches fresh copies. Unsynced changes are kept.', confirm: 'Re-download', danger: false })) {
+            await store.clearLocal({ keepOutbox: true });
+            await store.sync();
+            toast('Fresh copy loaded');
+          }
+        },
+        disconnect: async () => {
+          const msg = store.outbox.length ? `${store.outbox.length} unsynced changes will be lost.` : 'Your data stays safe in GitHub.';
+          if (await confirmDialog({ title: 'Disconnect this phone?', message: msg, confirm: 'Disconnect' })) {
+            await store.clearLocal();
+            localStorage.removeItem('foodlog:conn');
+            location.hash = '#/setup';
+            location.reload();
+          }
+        },
+      });
+    },
+  };
+}
