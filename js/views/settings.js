@@ -83,11 +83,28 @@ export async function setupView() {
   };
 }
 
+async function appVersion() {
+  try { return ((await caches.keys()).find((k) => k.startsWith('foodlog-')) || '').replace('foodlog-', '') || 'dev'; } catch { return 'dev'; }
+}
+
+async function checkForUpdate() {
+  const reg = await navigator.serviceWorker?.getRegistration();
+  if (!reg) { toast('Updates are automatic here.'); return; }
+  toast(`${icon('refresh', 16, 'spin')} Checking…`);
+  try { await reg.update(); } catch { toast('Couldn’t check. Are you online?', { kind: 'warn' }); return; }
+  const next = reg.installing || reg.waiting;
+  if (!next) { toast('You have the latest version.'); return; }
+  toast(`${icon('refresh', 16, 'spin')} Downloading the new version…`, { duration: 20000 });
+  // When it takes over, the app reloads itself (see app.js).
+  next.addEventListener('statechange', () => { if (next.state === 'activated') location.reload(); });
+}
+
 export async function settingsView() {
   const c = getConn() || {};
   const goals = await store.goals();
   const n = store.outbox.length;
   const bm = bookmarkletCode(new URL('./', location.href).href);
+  const version = await appVersion();
   const html = `
   <header class="top"><div><p class="eyebrow">Settings</p><h1>More</h1></div>${syncPill()}</header>
 
@@ -153,7 +170,7 @@ export async function settingsView() {
     <button class="btn ghost block" data-act="clear">${icon('refresh', 18)} Re-download everything</button>
     <button class="btn danger-ghost block" data-act="disconnect">${icon('x', 18)} Disconnect this phone</button>
   </section>
-  <p class="hint center">Food Log · data lives in your GitHub repo</p>`;
+  <p class="hint center">Food Log ${esc(version)} · data lives in your GitHub repo<br><button class="link" data-act="update">${icon('refresh', 14)} Check for updates</button></p>`;
 
   return {
     html,
@@ -172,6 +189,7 @@ export async function settingsView() {
       bind(el, {
         sync: async () => { await store.sync(); toast(store.error ? esc(store.error.message) : 'Up to date', { kind: store.error ? 'warn' : '' }); },
         paprika: () => pickPaprika(),
+        update: () => checkForUpdate(),
         copyBm: async () => {
           try { await navigator.clipboard.writeText(bm); toast('Copied. Now paste it as the bookmark’s URL.'); }
           catch { prompt('Copy this, then paste it as the bookmark’s URL:', bm); }

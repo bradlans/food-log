@@ -135,12 +135,32 @@ async function handleShare() {
   await addRecipeFromUrl(url);
 }
 
+// Offline copy of the app. When a new version takes over, reload into it
+// (or offer to, if you're in the middle of something).
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator) || location.hostname === 'localhost') return;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    // Check for a new version whenever the app comes back to the front.
+    addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    const a = document.activeElement;
+    const busy = document.querySelector('.sheet-wrap, .cam') || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName));
+    if (busy) { toast('Food Log was updated.', { duration: 15000, actions: [{ label: 'Reload', onClick: () => location.reload() }] }); return; }
+    reloading = true;
+    location.reload();
+  });
+}
+
 async function boot() {
   const c = getConn();
   if (c) await connect(c);
   await render();
   await handleShare();
-  if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('./sw.js').catch(() => {});
+  registerServiceWorker();
 }
 
 boot();

@@ -1,5 +1,5 @@
 // Offline app shell. Bump VERSION when shipping changes.
-const VERSION = 'v5';
+const VERSION = 'v6';
 const CACHE = `foodlog-${VERSION}`;
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
@@ -9,8 +9,10 @@ const SHELL = [
   'js/views/recipes.js', 'js/views/settings.js', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
+// cache: 'reload' skips the browser's HTTP cache (GitHub Pages says max-age=600),
+// so a new version never gets stored with files left over from the old one.
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -25,7 +27,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const hit = await cache.match(key, { ignoreSearch: true });
-      const net = fetch(e.request).then((res) => { if (res.ok) cache.put(key, res.clone()); return res; }).catch(() => hit);
+      const net = fetch(e.request, { cache: 'no-cache' }).then((res) => { if (res.ok) cache.put(key, res.clone()); return res; }).catch(() => hit);
       return hit || net;
     }),
   );
