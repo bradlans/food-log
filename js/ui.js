@@ -152,6 +152,8 @@ export function sheet(html, { cls = '', onClose } = {}) {
 }
 
 let pendingBack = Promise.resolve();
+/** Resolves once a just-closed sheet's history step is gone (open the next sheet after this). */
+export const sheetSettled = () => pendingBack;
 /** Navigate to a hash route (waits for a closing sheet's history step first). */
 export async function go(hash) {
   await pendingBack;
@@ -201,6 +203,7 @@ export function toast(message, { actions = [], duration = 4500, kind = '' } = {}
   });
   clearTimeout(toastTimer);
   toastTimer = setTimeout(hide, duration);
+  return { close: () => { if (t.isConnected) { clearTimeout(toastTimer); hide(); } } };
 }
 
 // ---------- small components ----------

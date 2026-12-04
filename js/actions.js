@@ -1,10 +1,11 @@
 // User actions shared by several screens: logging, editing, favorites, recipes.
 
 import { store } from './store.js';
-import { sheet, toast, confirmDialog, mealPicker, icon, photoImg, hydratePhotos, go } from './ui.js';
-import { uid, ymd, localIso, toLocalInput, mealForTime, esc, guessEmoji, fmtTime, MEAL_LABEL } from './util.js';
-import { scale, chips, nutritionInputs, readNutritionForm, line } from './nutrition.js';
+import { sheet, toast, confirmDialog, mealPicker, icon, photoImg, hydratePhotos, go, sheetSettled } from './ui.js';
+import { uid, ymd, addDays, localIso, toLocalInput, mealForTime, esc, guessEmoji, fmtTime, MEAL_LABEL } from './util.js';
+import { scale, chips, nutritionInputs, readNutritionForm, line, fmt as fmtN } from './nutrition.js';
 import { resizeImage } from './image.js';
+import { takePhoto } from './camera.js';
 import { readPaprikaFile, fromPaprika, base64ToBlob } from './paprika.js';
 import { decodeClip, clipToHtml, sameUrl } from './clip.js';
 import { extractRecipe } from './recipeParse.js';
@@ -114,12 +115,23 @@ function pickImage(capture) {
   input.onchange = () => { const f = input.files[0]; input.remove(); if (f) photoChosen(f, { fromGallery: !capture }); };
   input.click();
 }
-export const openCamera = () => pickImage(true);
+export async function openCamera() {
+  const shot = await takePhoto();
+  if (shot instanceof Blob) return photoChosen(shot, { ready: true });
+  if (shot === 'gallery') return pickImage(false);
+  if (shot === 'denied') toast('Camera access is off for Food Log. Using your phone’s camera app instead.', { duration: 5000 });
+  if (shot === 'denied' || shot === 'unsupported') return pickImage(true);
+}
 export const openGallery = () => pickImage(false);
 
-export async function photoChosen(file, { fromGallery = false } = {}) {
+export async function photoChosen(file, { fromGallery = false, ready = false } = {}) {
   let blob;
-  try { blob = await resizeImage(file); } catch (e) { toast(e.message, { kind: 'warn' }); return; }
+  if (ready) blob = file;
+  else {
+    const busy = toast(`${icon('refresh', 16, 'spin')} Preparing photo…`, { duration: 20000 });
+    try { blob = await resizeImage(file); } catch (e) { busy?.close?.(); toast(e.message, { kind: 'warn' }); return; }
+    busy?.close?.();
+  }
   let when = new Date();
   if (fromGallery && file.lastModified && Date.now() - file.lastModified < 3 * 86400e3) when = new Date(file.lastModified);
   const url = URL.createObjectURL(blob);
@@ -131,7 +143,7 @@ export async function photoChosen(file, { fromGallery = false } = {}) {
       ${mealPicker(mealForTime(when))}
       <label class="field compact"><span>Time</span><input name="time" type="datetime-local" value="${toLocalInput(when.toISOString())}"></label>
       <button class="btn primary xl" type="submit">${icon('check')} Save for review</button>
-    </form>`, { cls: 'photo-sheet' });
+    </form>`, { cls: 'photo-sheet', onClose: () => setTimeout(() => URL.revokeObjectURL(url), 400) });
   const form = s.el.querySelector('form');
   s.el.querySelector('.quick-notes').addEventListener('click', (e) => {
     const b = e.target.closest('[data-note]');
@@ -405,28 +417,80 @@ async function importPaprika(file) {
   });
 }
 
-export function logRecipeSheet(r) {
+/** Pick a saved recipe, then log servings of it. */
+export async function pickRecipeSheet({ date } = {}) {
+  const all = (await store.recipes()).filter((r) => r.title);
+  // Recently logged first, then favorites, then A–Z.
+  const recent = new Map();
+  for (let i = 0; i < 21; i++) {
+    const d = await store.day(addDays(ymd(), -i));
+    for (const e of d.entries || []) if (e.source?.type === 'recipe' && !recent.has(e.source.id)) recent.set(e.source.id, e.time);
+  }
+  all.sort((a, b) => (recent.get(b.id) || '').localeCompare(recent.get(a.id) || '') || (b.favorite - a.favorite) || a.title.localeCompare(b.title));
+  const s = sheet(`
+    <h2>Log a recipe</h2>
+    ${all.length ? `<label class="field"><input type="search" name="q" placeholder="Search your recipes" autocomplete="off" enterkeyhint="search"></label>` : ''}
+    <div class="rpick" data-list></div>`, { cls: 'tall' });
+  const list = s.el.querySelector('[data-list]');
+  const thumb = (r) => r.image ? photoImg(r.image, 'rpick-img', '') : r.imageUrl ? `<img class="rpick-img" src="${esc(r.imageUrl)}" alt="" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.visibility='hidden'">` : `<span class="rpick-img emoji">${esc(guessEmoji(r.title))}</span>`;
+  const draw = (q = '') => {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = all.filter((r) => words.every((w) => `${r.title} ${(r.tags || []).join(' ')}`.toLowerCase().includes(w)));
+    list.innerHTML = !all.length
+      ? `<p class="muted center">No recipes yet. Save some in the Recipes tab first.</p>`
+      : !hits.length ? `<p class="muted center">No recipe matches “${esc(q)}”.</p>`
+      : hits.map((r) => {
+        const per = r.nutrition?.status === 'analyzed' ? r.nutrition.perServing : null;
+        return `<button class="rpick-row" data-id="${esc(r.id)}">${thumb(r)}
+          <span class="rpick-text"><b>${esc(r.title)}</b>
+          <small>${recent.has(r.id) ? `${icon('clock', 12)} recent · ` : r.favorite ? `${icon('star', 12)} ` : ''}${per ? `${fmtN(per.satFat)} g sat · ${fmtN(per.fiber)} g fiber per serving` : 'nutrition pending'}</small></span>
+          ${icon('right', 18)}</button>`;
+      }).join('');
+    hydratePhotos(list);
+  };
+  draw();
+  s.el.querySelector('[name=q]')?.addEventListener('input', (e) => draw(e.target.value));
+  list.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-id]');
+    if (!b) return;
+    const r = all.find((x) => x.id === b.dataset.id);
+    s.close();
+    await sheetSettled();
+    logRecipeSheet(r, { date });
+  });
+}
+
+export function logRecipeSheet(r, { date: forDay } = {}) {
   const per = r.nutrition?.status === 'analyzed' ? r.nutrition.perServing : null;
+  const now = forDay && forDay !== ymd() ? new Date(`${forDay}T18:00`) : new Date();
   const s = sheet(`
     <h2>Log ${esc(r.title)}</h2>
     <form class="stack">
-      <div class="field-label">Servings eaten</div>
+      <div class="field-label">Servings eaten${r.servings ? ` <span class="muted">(recipe makes ${fmtN(r.servings)}${r.yield && !/^\d+(\.\d+)?$/.test(r.yield.trim()) ? `: ${esc(r.yield)}` : ''})</span>` : ''}</div>
       <div class="portion-grid">${[0.5, 1, 1.5, 2].map((p) => `<label class="pchip"><input type="radio" name="portion" value="${p}" ${p === 1 ? 'checked' : ''}><span>${({ 0.5: '½', 1.5: '1½' }[p] || p)}</span></label>`).join('')}</div>
-      ${mealPicker(mealForTime())}
+      <label class="field compact"><span>Or exact servings</span><input name="exact" type="number" inputmode="decimal" step="any" min="0" placeholder="e.g. 1.25"></label>
+      ${mealPicker(mealForTime(now))}
+      <label class="field compact"><span>Time</span><input name="time" type="datetime-local" value="${toLocalInput(now.toISOString())}"></label>
       <div class="preview-n" id="pn">${per ? chips(per) : `<p class="muted small">${icon('hourglass', 14)} Nutrition is pending. It's logged as pending and filled in when Claude analyzes the recipe.</p>`}</div>
-      <button class="btn primary xl" type="submit">${icon('check')} Log to today</button>
+      <button class="btn primary xl" type="submit">${icon('check')} Log it</button>
     </form>`);
   const form = s.el.querySelector('form');
-  form.addEventListener('input', () => { if (per) s.el.querySelector('#pn').innerHTML = chips(scale(per, parseFloat(form.portion.value))); });
+  const portion = () => { const x = parseFloat(form.exact.value); return x > 0 ? x : parseFloat(form.portion.value); };
+  form.addEventListener('input', (e) => {
+    if (e.target.name === 'portion') form.exact.value = '';
+    if (e.target.name === 'time') { const t = new Date(form.time.value); if (!isNaN(t)) form.querySelector(`[name=meal][value=${mealForTime(t)}]`).checked = true; }
+    if (per) s.el.querySelector('#pn').innerHTML = chips(scale(per, portion()));
+  });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const portion = parseFloat(form.portion.value);
-    const now = new Date();
-    const date = ymd(now);
+    const p = portion();
+    if (!(p > 0)) { toast('Enter how many servings', { kind: 'warn' }); return; }
+    const t = new Date(form.time.value || Date.now());
+    const date = ymd(t);
     const entry = {
-      id: uid('e'), time: localIso(now), meal: form.meal.value, kind: 'recipe', title: r.title, emoji: guessEmoji(r.title), note: '',
-      photo: null, image: r.image || null, portion, base: per, nutrition: per ? scale(per, portion) : null,
-      status: per ? 'analyzed' : 'pending', claudeNote: null, source: { type: 'recipe', id: r.id }, createdAt: localIso(now),
+      id: uid('e'), time: localIso(t), meal: form.meal.value, kind: 'recipe', title: r.title, emoji: guessEmoji(r.title), note: '',
+      photo: null, image: r.image || null, portion: p, base: per, nutrition: per ? scale(per, p) : null,
+      status: per ? 'analyzed' : 'pending', claudeNote: null, source: { type: 'recipe', id: r.id }, createdAt: localIso(),
     };
     s.close();
     await store.enqueue('entry.add', { date, entry });

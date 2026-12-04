@@ -2,7 +2,7 @@ import { store } from '../store.js';
 import { icon, bind, ring, syncPill, photoImg, hydratePhotos, emptyState, go } from '../ui.js';
 import { esc, ymd, addDays, fmtDay, fmtDayLong, fmtTime, MEAL_LABEL } from '../util.js';
 import { sum, fmt, chips } from '../nutrition.js';
-import { entrySheet, textSheet, openCamera } from '../actions.js';
+import { entrySheet, textSheet, openCamera, pickRecipeSheet } from '../actions.js';
 
 export async function logView([date]) {
   date ||= ymd();
@@ -60,9 +60,10 @@ export async function logView([date]) {
 
   <section>
     <div class="section-head"><h2>Entries</h2><span class="muted">${day.entries.length || ''}</span></div>
-    ${day.entries.length ? `<div class="entries">${day.entries.map(entryCard).join('')}</div>`
+    ${day.entries.length ? `<div class="entries">${day.entries.map(entryCard).join('')}</div>
+      <div class="add-row">${isToday ? `<button class="btn soft sm" data-act="camera">${icon('camera', 16)} Photo</button><button class="btn soft sm" data-act="text">${icon('type', 16)} Type it</button>` : ''}<button class="btn soft sm" data-act="recipe">${icon('book', 16)} ${isToday ? 'Recipe' : 'Log a recipe'}</button></div>`
       : emptyState('utensils', isToday ? 'Nothing logged yet' : 'Nothing logged this day', isToday ? 'Snap a photo or tap a favorite.' : '',
-        isToday ? `<div class="row gap center"><button class="btn primary" data-act="camera">${icon('camera', 18)} Photo</button><button class="btn soft" data-act="text">${icon('type', 18)} Type it</button></div>` : '')}
+        isToday ? `<div class="row gap center"><button class="btn primary" data-act="camera">${icon('camera', 18)} Photo</button><button class="btn soft" data-act="text">${icon('type', 18)} Type it</button><button class="btn soft" data-act="recipe">${icon('book', 18)} Recipe</button></div>` : '')}
   </section>`;
 
   return {
@@ -75,6 +76,7 @@ export async function logView([date]) {
         today: () => go(`#/log/${ymd()}`),
         camera: () => openCamera(),
         text: () => textSheet(),
+        recipe: () => pickRecipeSheet({ date }),
         open: (b) => { const e = day.entries.find((x) => x.id === b.dataset.id); if (e) entrySheet(date, e); },
       });
       el.querySelector('[data-pick]').addEventListener('change', (ev) => ev.target.value && go(`#/log/${ev.target.value}`));

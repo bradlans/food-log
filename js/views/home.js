@@ -2,7 +2,7 @@ import { store } from '../store.js';
 import { icon, bind, longPress, syncPill, photoImg, hydratePhotos } from '../ui.js';
 import { esc, ymd, greeting, fmtDayLong } from '../util.js';
 import { sum, fmt } from '../nutrition.js';
-import { logFavorite, portionSheet, favoriteSheet, textSheet, openCamera, openGallery } from '../actions.js';
+import { logFavorite, portionSheet, favoriteSheet, textSheet, openCamera, pickRecipeSheet } from '../actions.js';
 
 export async function homeView() {
   const today = ymd();
@@ -25,7 +25,7 @@ export async function homeView() {
     </button>
     <div class="capture-side">
       <button class="capture-mini" data-act="text">${icon('type', 22)}<span>Type it</span></button>
-      <button class="capture-mini" data-act="gallery">${icon('image', 22)}<span>Gallery</span></button>
+      <button class="capture-mini" data-act="recipe">${icon('book', 22)}<span>Recipe</span></button>
     </div>
   </section>
 
@@ -65,7 +65,7 @@ export async function homeView() {
     mount(el) {
       bind(el, {
         camera: () => openCamera(),
-        gallery: () => openGallery(),
+        recipe: () => pickRecipeSheet(),
         text: () => textSheet(),
         newfav: () => favoriteSheet(),
         log: (b) => { const f = favs.find((x) => x.id === b.dataset.id); if (f) { b.classList.add('pop'); logFavorite(f); } },
