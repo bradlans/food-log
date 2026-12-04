@@ -39,6 +39,17 @@ export class GitHubApi {
 
   p(path) { return `/repos/${this.owner}/${this.repo}${path}`; }
 
+  /** Start a workflow_dispatch run (needs the token's Actions: Read and write permission). */
+  async dispatchWorkflow(file, inputs = {}) {
+    await this.req('POST', this.p(`/actions/workflows/${file}/dispatches`), { ref: this.branch, inputs });
+  }
+
+  /** Most recent manual runs of a workflow, newest first. */
+  async workflowRuns(file, n = 3) {
+    const r = await (await this.req('GET', this.p(`/actions/workflows/${file}/runs?event=workflow_dispatch&per_page=${n}`))).json();
+    return r.workflow_runs || [];
+  }
+
   async check() {
     const r = await (await this.req('GET', this.p(''))).json();
     return { private: r.private, canPush: !!(r.permissions && r.permissions.push), fullName: r.full_name };

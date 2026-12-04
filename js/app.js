@@ -3,6 +3,7 @@
 import { store } from './store.js';
 import { icon, toast, go, syncPill } from './ui.js';
 import { getConn, connect } from './conn.js';
+import { resumeClaude } from './claude.js';
 import { addRecipeFromUrl, openCamera, receiveClip } from './actions.js';
 import { homeView } from './views/home.js';
 import { logView } from './views/log.js';
@@ -158,6 +159,7 @@ function registerServiceWorker() {
 async function boot() {
   const c = getConn();
   if (c) await connect(c);
+  resumeClaude();
   await render();
   await handleShare();
   registerServiceWorker();

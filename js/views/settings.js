@@ -5,6 +5,7 @@ import { pickPaprika } from '../actions.js';
 import { getConn, connect, DEFAULT_CONN } from '../conn.js';
 import { GitHubApi } from '../gh.js';
 import { bookmarkletCode } from '../clip.js';
+import { askClaude, askClaudeButton } from '../claude.js';
 
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
 
@@ -51,7 +52,7 @@ const tokenSteps = `
     <li>Open <a href="${TOKEN_URL}" target="_blank" rel="noopener">GitHub → New fine-grained token ${icon('external', 13)}</a> and sign in.</li>
     <li>Name it <b>Food Log phone</b>. Expiration: <b>1 year</b> (or longer).</li>
     <li>Repository access: <b>Only select repositories</b> → <b>food-log-data</b>.</li>
-    <li>Permissions → Repository → <b>Contents: Read and write</b>. Leave everything else.</li>
+    <li>Permissions → Repository → <b>Contents: Read and write</b> and <b>Actions: Read and write</b> (for the Ask Claude button). Leave everything else.</li>
     <li>Generate, copy the token, and paste it below. It stays on this phone only.</li>
   </ol>`;
 
@@ -136,9 +137,15 @@ export async function settingsView() {
 
   <section class="card">
     <h2>${icon('sparkles', 20)} Claude review</h2>
-    <p>When you're ready, open Claude Code and say:</p>
-    <p class="quote">“Check my food log.”</p>
-    <p class="muted small">Claude pulls <b>${esc(c.owner || 'you')}/${esc(c.repo || 'food-log-data')}</b>, estimates everything marked pending, writes a note on each entry and a daily summary, then pushes it back. Pull down or tap Sync to see it here.</p>
+    <p>Claude estimates everything marked pending, writes a note on each entry and a daily summary, and saves it back. It only runs when you ask.</p>
+    ${askClaudeButton({ pending: await store.pendingCount() })}
+    <p class="muted small">Takes 2–4 minutes on GitHub; the app updates itself when it's done. You can also open Claude on your computer and say “check my food log”.</p>
+    <details class="mini-details"><summary>First-time setup</summary>
+      <ol class="howto">
+        <li>Your GitHub token needs <b>Actions: Read and write</b> as well as Contents. Edit it at <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">GitHub → Fine-grained tokens ${icon('external', 13)}</a>; the token itself stays the same.</li>
+        <li>Your data repo needs the <b>CLAUDE_CODE_OAUTH_TOKEN</b> secret, made with <code>claude setup-token</code> on your computer.</li>
+      </ol>
+    </details>
   </section>
 
   <details class="card" ${location.hash.includes('bookmark') ? 'open' : ''}>
@@ -189,6 +196,7 @@ export async function settingsView() {
       bind(el, {
         sync: async () => { await store.sync(); toast(store.error ? esc(store.error.message) : 'Up to date', { kind: store.error ? 'warn' : '' }); },
         paprika: () => pickPaprika(),
+        askClaude: () => askClaude(),
         update: () => checkForUpdate(),
         copyBm: async () => {
           try { await navigator.clipboard.writeText(bm); toast('Copied. Now paste it as the bookmark’s URL.'); }

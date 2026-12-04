@@ -2,6 +2,7 @@ import { store } from '../store.js';
 import { icon, bind, longPress, syncPill, photoImg, hydratePhotos } from '../ui.js';
 import { esc, ymd, greeting, fmtDayLong } from '../util.js';
 import { sum, fmt } from '../nutrition.js';
+import { askClaude, askClaudeButton } from '../claude.js';
 import { logFavorite, portionSheet, favoriteSheet, textSheet, openCamera, pickRecipeSheet } from '../actions.js';
 
 export async function homeView() {
@@ -43,6 +44,7 @@ export async function homeView() {
       ${pending ? `<span class="pending-badge">${icon('hourglass', 13)} ${pending} pending</span>` : `<span class="muted">${icon('right', 16)}</span>`}
     </div>
   </a>
+  ${pending ? askClaudeButton({ pending }) : ''}
 
   <section>
     <div class="section-head"><h2>Favorites</h2><a class="link" href="#/favorites">${icon('pencil', 15)} Manage</a></div>
@@ -66,6 +68,7 @@ export async function homeView() {
       bind(el, {
         camera: () => openCamera(),
         recipe: () => pickRecipeSheet(),
+        askClaude: () => askClaude(),
         text: () => textSheet(),
         newfav: () => favoriteSheet(),
         log: (b) => { const f = favs.find((x) => x.id === b.dataset.id); if (f) { b.classList.add('pop'); logFavorite(f); } },

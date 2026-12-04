@@ -15,12 +15,16 @@ A personal, phone-first food log and recipe box aimed at lowering LDL: it tracks
 1. Create a token: GitHub → Settings → Developer settings → **Fine-grained tokens** → *Generate new token* (<https://github.com/settings/personal-access-tokens/new>)
    - Name: `Food Log phone` · Expiration: 1 year
    - Repository access: **Only select repositories** → `food-log-data`
-   - Permissions → Repository permissions → **Contents: Read and write** (nothing else)
+   - Permissions → Repository permissions → **Contents: Read and write** and **Actions: Read and write** (the second is for the *Ask Claude* button)
 2. On the phone, open <https://bradlans.github.io/food-log/> in Chrome, paste the token, tap **Connect**.
 3. Chrome menu ⋮ → **Add to Home screen** / **Install app**. Once installed, *Share* on any recipe page in Chrome lists **Food Log**, which saves the recipe.
 4. For sites that block automatic imports (Allrecipes and friends), set up the **Save to Food Log** bookmark: *More → Save recipes from Chrome* has a copy button and the steps. On a recipe page, type `Save to Food Log` in the address bar and tap the bookmark; it reads the recipe from the page you have open and saves it.
 
 The token is stored only in that phone's browser storage. Tap *More → Disconnect* to remove it.
+
+## Ask Claude button
+
+The app's **Ask Claude** button starts the data repo's *Claude review* GitHub Action, which runs Claude Code on the same batch review as “check my food log” and pushes the results; the app follows the run and refreshes when it's done. It never runs on its own. One-time setup: give the phone's token **Actions: Read and write**, and add the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (made with `claude setup-token`) to `food-log-data`.
 
 ## How it works
 

@@ -649,3 +649,12 @@ body.pull-ready .pull-indicator span { border-color: var(--primary); }
 .rpick-text small { color: var(--muted); font-size: 12.5px; display: flex; align-items: center; gap: 4px; }
 .rpick-row > svg { color: var(--muted); flex: none; }
 .add-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
+
+/* Ask Claude button */
+.ask-claude { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 12px; padding: 13px 16px; border-radius: 16px; border: 1.5px solid color-mix(in srgb, var(--primary) 45%, transparent); background: var(--primary-soft); color: var(--primary); font: inherit; font-weight: 650; font-size: 15px; }
+.ask-claude:active { transform: scale(.98); }
+.ask-claude.busy, .ask-claude.ok { opacity: 1; border-style: dashed; }
+.ask-claude.ok { border-style: solid; }
+.mini-details { margin-top: 10px; font-size: 14px; }
+.mini-details summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.card code { font-size: 13px; padding: 1px 5px; border-radius: 6px; background: var(--surface-2); }
