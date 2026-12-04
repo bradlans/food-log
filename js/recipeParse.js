@@ -130,7 +130,7 @@ export function extractRecipe(html, url) {
       steps: flattenSteps(r.recipeInstructions),
       tags: [...new Set([...asList(r.recipeCategory), ...asList(r.recipeCuisine)])].slice(0, 6),
       sourceName: siteName,
-      author: decode(Array.isArray(r.author) ? r.author[0]?.name : r.author?.name || r.author || ''),
+      author: decode([r.author].flat().map((a) => (typeof a === 'string' ? a : a?.name)).find(Boolean) || ''),
       ...(Object.keys(siteNutrition).length ? { siteNutrition } : {}),
     },
   };
