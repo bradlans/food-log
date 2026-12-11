@@ -9,6 +9,12 @@ A personal, phone-first food log and recipe box aimed at lowering LDL: it tracks
 - Day view with sat-fat and fiber rings against your goals (≤ 15 g, ≥ 30 g), per-entry notes and a daily summary from Claude.
 - Recipe box: paste or share a recipe URL (schema.org Recipe import), edit or write recipes by hand, servings scaler, checkable ingredients, cooking mode that keeps the screen on, tags, search, favorites, Paprika import, a cholesterol-friendly rating with swaps once analyzed, and “Log a serving”.
 - Works offline: changes queue on the phone and sync when you're back online.
+- **Add** tab (was Favorites): snap, type or log a recipe, plus your favorites. Hold a favorite for a different portion, edit, or **Remove from favorites** (with Undo).
+- **Groceries** tab: add items (`2 lb chicken`, or several at once with commas), auto-sorted by aisle, check off, edit amount/note/aisle, remove, clear what's in the cart. **Usual items** are quick-add buttons. On a recipe, tick ingredients and tap **Add to grocery list** (or add them all).
+- **Dinners** tab: the week Sunday to Saturday; tap a day to pick a recipe or type a dinner. One button puts the week's ingredients on the grocery list. Recipes also have a **Plan for dinner** button.
+- **Share groceries & dinners** (Groceries → share icon, or More): live-shared with someone else, like the hunting map's shared folders. See *Sharing* below.
+- **Stats & trends** (More): days you hit each goal, both goals, streaks, daily averages, and sat fat and fiber charts with the goal line (tap a bar), for 2 weeks to all time.
+- **Food tracking** switch (More): off hides favorites, the log, photos, stats and nutrition, leaving recipes, dinners and groceries. It's per phone.
 
 ## Phone setup (once)
 
@@ -26,6 +32,17 @@ The token is stored only in that phone's browser storage. Tap *More → Disconne
 
 The app's **Ask Claude** button starts the data repo's *Claude review* GitHub Action, which runs Claude Code on the same batch review as “check my food log” and pushes the results; the app follows the run and refreshes when it's done. It never runs on its own. One-time setup: give the phone's token **Actions: Read and write**, and add the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (made with `claude setup-token`) to `food-log-data`.
 
+## Sharing the grocery list and dinners
+
+Until it's shared, the list is `household.json` in your own data repo. **Share live** moves it to `households/<id>.json` in the private repo `bradlans/food-log-shared`, so the other person never sees your food log.
+
+1. Add `food-log-shared` to your phone's token (GitHub → Fine-grained tokens → the Food Log key → Edit → Repository access). The token stays the same.
+2. Groceries → share icon → your name → **Share live**, then **Send the invite**.
+3. Make the other person a key from your GitHub account: fine-grained token, **Only select repositories → food-log-shared**, **Contents: Read and write**. Send it privately.
+4. They open the invite link, paste the key (the repo is filled in), keep **Just recipes, dinners and groceries** ticked, and tap Join. Their own recipes are saved in the shared repo.
+
+Each item, usual item and dinner remembers when it last changed; syncing merges both phones' copies item by item (newest change wins, deletes stick). The list refreshes every 15 s while Groceries or Dinners is open.
+
 ## How it works
 
 Static site (no build step, no server). Every change is a git commit to the private data repo through the GitHub API, so the data is plain JSON + JPEG files that Claude can read and update. See the data repo README for the file layout and the batch-review steps.
@@ -38,6 +55,10 @@ js/gh.js          GitHub Git Data API client
 js/mock.js        demo mode (fake repo in the browser)
 js/actions.js     logging, favorites, recipes, Paprika import, bookmark clips
 js/clip.js        the Save to Food Log bookmark (code + decoding)
+js/household.js   grocery list / usual items / dinner plan: one JSON file, merged on sync, shareable
+js/plan.js        grocery and dinner sheets (ingredients to list, plan a dinner, share, join)
+js/prefs.js       per-phone preferences (food tracking on/off)
+js/views/grocery.js, dinners.js, stats.js
 js/recipeParse.js copy of the data repo's tools/recipe-parse.mjs
 js/views/*.js     screens
 ```

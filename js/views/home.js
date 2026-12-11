@@ -1,5 +1,5 @@
 import { store } from '../store.js';
-import { icon, bind, longPress, syncPill, photoImg, hydratePhotos } from '../ui.js';
+import { icon, bind, longPress, syncPill, photoImg, hydratePhotos, sheet, toast, sheetSettled } from '../ui.js';
 import { esc, ymd, greeting, fmtDayLong } from '../util.js';
 import { sum, fmt } from '../nutrition.js';
 import { askClaude, askClaudeButton } from '../claude.js';
@@ -48,7 +48,7 @@ export async function homeView() {
 
   <section>
     <div class="section-head"><h2>Favorites</h2><a class="link" href="#/favorites">${icon('pencil', 15)} Manage</a></div>
-    ${favs.length ? `<p class="hint top">Tap to log · hold for a different portion</p>` : ''}
+    ${favs.length ? `<p class="hint top">Tap to log · hold for more (portion, edit, remove)</p>` : ''}
     <div class="fav-grid">
       ${favs.map((f) => `
         <button class="fav-tile" data-act="log" data-id="${esc(f.id)}">
@@ -73,8 +73,35 @@ export async function homeView() {
         newfav: () => favoriteSheet(),
         log: (b) => { const f = favs.find((x) => x.id === b.dataset.id); if (f) { b.classList.add('pop'); logFavorite(f); } },
       });
-      longPress(el, '.fav-tile[data-id]', (b) => { const f = favs.find((x) => x.id === b.dataset.id); if (f) portionSheet(f); });
+      longPress(el, '.fav-tile[data-id]', (b) => { const f = favs.find((x) => x.id === b.dataset.id); if (f) favMenu(f, favs); });
       hydratePhotos(el);
     },
   };
+}
+
+/** Hold a favorite: log a different portion, edit it, or take it off the list. */
+function favMenu(f, favs) {
+  const s = sheet(`
+    <div class="sheet-head"><div class="fav-emoji big">${esc(f.emoji || '🍽️')}</div><div><h2>${esc(f.name)}</h2></div></div>
+    <div class="menu-list">
+      <button data-m="portion">${icon('plus', 20)}<span>Log a different portion</span></button>
+      <button data-m="edit">${icon('pencil', 20)}<span>Edit favorite</span></button>
+      <button data-m="remove" class="danger">${icon('trash', 20)}<span>Remove from favorites</span></button>
+    </div>`);
+  s.el.querySelector('.menu-list').addEventListener('click', async (e) => {
+    const m = e.target.closest('[data-m]')?.dataset.m;
+    if (!m) return;
+    s.close();
+    await sheetSettled();
+    if (m === 'portion') portionSheet(f);
+    if (m === 'edit') favoriteSheet(f);
+    if (m === 'remove') {
+      const order = favs.map((x) => x.id);
+      await store.enqueue('fav.delete', { id: f.id });
+      toast(`Removed <b>${esc(f.name)}</b> from favorites`, {
+        duration: 7000,
+        actions: [{ label: 'Undo', onClick: async () => { await store.enqueue('fav.add', { fav: f }); await store.enqueue('fav.order', { ids: order }); } }],
+      });
+    }
+  });
 }

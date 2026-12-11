@@ -5,6 +5,8 @@ import { rating, chips } from '../nutrition.js';
 import { scaleLine, isHeader, headerText, formatNum } from '../ingredients.js';
 import { logRecipeSheet, favoriteSheet } from '../actions.js';
 import { recipeThumb } from './recipes.js';
+import { planRecipeSheet, recipeIngredientsToList } from '../plan.js';
+import { prefs } from '../prefs.js';
 
 const state = {}; // per-recipe UI state: {servings, checked:Set, done:Set}
 
@@ -22,6 +24,8 @@ function ingredientList(r, factor, s, { interactive = true } = {}) {
       <span class="box">${icon('check', 14)}</span><span>${qty ? `<b>${esc(qty)}</b> ${esc(rest.trimStart())}` : esc(rest)}</span></li>`;
   }).join('');
 }
+
+const toListLabel = (s) => (s.checked.size ? `Add ${s.checked.size} checked to grocery list` : 'Add ingredients to grocery list');
 
 export async function recipeView([id]) {
   const r = await store.recipe(id);
@@ -44,7 +48,7 @@ export async function recipeView([id]) {
     <div class="rhero-bar">
       <a class="icon-btn glass" href="#/recipes" aria-label="Back">${icon('left', 24)}</a>
       <div class="row gap">
-        <button class="icon-btn glass ${r.favorite ? 'starred' : ''}" data-act="star" aria-label="Favorite">${icon('star', 22)}</button>
+        <button class="icon-btn glass ${r.favorite ? 'starred' : ''}" data-act="star" aria-label="Star recipe">${icon('star', 22)}</button>
         <a class="icon-btn glass" href="#/recipe/${esc(r.id)}/edit" aria-label="Edit">${icon('pencil', 20)}</a>
       </div>
     </div>
@@ -64,7 +68,7 @@ export async function recipeView([id]) {
       ${r.servings ? `<div><small>Serves</small><b>${formatNum(r.servings)}</b></div>` : r.yield ? `<div><small>Yield</small><b>${esc(r.yield)}</b></div>` : ''}
     </div>
 
-    <section class="card heart-card ${rt ? rt.level : 'pending'}">
+    <section class="card heart-card track-only ${rt ? rt.level : 'pending'}">
       ${per ? `
         <div class="heart-top"><div><small>Cholesterol-friendly</small>${hearts(rt)}</div><small class="muted">per serving</small></div>
         <div class="nchips">${chips(per)}</div>
@@ -77,9 +81,10 @@ export async function recipeView([id]) {
     </section>
 
     <div class="action-row">
-      <button class="btn primary lg grow" data-act="log">${icon('plus', 20)} Log a serving</button>
-      <button class="btn soft lg" data-act="cook" ${stepsNoHeaders.length ? '' : 'disabled'}>${icon('play', 18)} Cook</button>
-      <button class="btn soft lg" data-act="fav" aria-label="Save as favorite">${icon('grid', 18)}</button>
+      ${prefs.tracking ? `<button class="btn primary lg grow" data-act="log">${icon('plus', 20)} Log a serving</button>` : ''}
+      <button class="btn ${prefs.tracking ? 'soft' : 'primary grow'} lg" data-act="plan" aria-label="Plan for dinner">${icon('calendar', 18)}${prefs.tracking ? '' : ' Plan for dinner'}</button>
+      <button class="btn soft lg" data-act="cook" aria-label="Cook" ${stepsNoHeaders.length ? '' : 'disabled'}>${icon('play', 18)}${prefs.tracking ? '' : ' Cook'}</button>
+      ${prefs.tracking ? `<button class="btn soft lg" data-act="fav" aria-label="Save as favorite">${icon('grid', 18)}</button>` : ''}
     </div>
 
     ${r.ingredients?.length ? `
@@ -93,6 +98,7 @@ export async function recipeView([id]) {
       </div>
       ${factor !== 1 ? `<p class="hint top">Scaled ×${formatNum(factor)} · <button class="link" data-act="reset">reset</button></p>` : ''}
       <ul class="ingredients">${ingredientList(r, factor, s)}</ul>
+      <button class="btn soft block add-list" data-act="toList">${icon('cart', 18)} <span data-tolist>${toListLabel(s)}</span></button>
     </section>` : ''}
 
     ${r.steps?.length ? `
@@ -123,9 +129,17 @@ export async function recipeView([id]) {
         less: () => { s.servings = Math.max(0.5, (s.servings || 1) - (s.servings <= 2 ? 0.5 : 1)); window.rerender(); },
         more: () => { s.servings = (s.servings || 1) + (s.servings < 2 ? 0.5 : 1); window.rerender(); },
         reset: () => { s.servings = r.servings; window.rerender(); },
-        ing: (li) => { const i = +li.dataset.i; s.checked.has(i) ? s.checked.delete(i) : s.checked.add(i); li.classList.toggle('on'); },
+        ing: (li) => {
+          const i = +li.dataset.i;
+          s.checked.has(i) ? s.checked.delete(i) : s.checked.add(i);
+          li.classList.toggle('on');
+          const lab = el.querySelector('[data-tolist]');
+          if (lab) lab.textContent = toListLabel(s);
+        },
         step: (li) => { const i = +li.dataset.i; s.done.has(i) ? s.done.delete(i) : s.done.add(i); li.classList.toggle('done'); },
         cook: () => cookMode(r, factor, s),
+        plan: () => planRecipeSheet(r),
+        toList: () => recipeIngredientsToList(r, factor, s.checked),
       });
     },
   };

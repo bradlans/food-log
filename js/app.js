@@ -4,7 +4,10 @@ import { store } from './store.js';
 import { icon, toast, go, syncPill } from './ui.js';
 import { getConn, connect } from './conn.js';
 import { resumeClaude } from './claude.js';
-import { addRecipeFromUrl, openCamera, receiveClip } from './actions.js';
+import { addRecipeFromUrl, receiveClip } from './actions.js';
+import { prefs, applyPrefs } from './prefs.js';
+import { household } from './household.js';
+import { joinSheet } from './plan.js';
 import { homeView } from './views/home.js';
 import { logView } from './views/log.js';
 import { recipesView } from './views/recipes.js';
@@ -12,6 +15,9 @@ import { recipeView } from './views/recipe.js';
 import { recipeEditView } from './views/recipeEdit.js';
 import { favoritesView } from './views/favorites.js';
 import { settingsView, setupView } from './views/settings.js';
+import { groceryView } from './views/grocery.js';
+import { dinnersView } from './views/dinners.js';
+import { statsView } from './views/stats.js';
 
 const routes = [
   [/^\/?$/, homeView],
@@ -23,7 +29,14 @@ const routes = [
   [/^\/favorites$/, favoritesView],
   [/^\/settings$/, settingsView],
   [/^\/setup$/, setupView],
+  [/^\/grocery$/, groceryView],
+  [/^\/dinners$/, dinnersView],
+  [/^\/stats$/, statsView],
 ];
+
+// Pages that only make sense with food tracking on.
+const TRACK_ONLY = /^\/?$|^\/log|^\/favorites|^\/stats/;
+const JOIN_KEY = 'foodlog:pendingJoin';
 
 const viewEl = document.getElementById('view');
 const tabbar = document.getElementById('tabbar');
@@ -42,7 +55,24 @@ async function render({ soft = false } = {}) {
     await receiveClip(path.slice(6));
     return render();
   }
+  if (path.startsWith('/join/')) {
+    // Invite to a shared grocery list: #/join/<owner>/<repo>/<list id>
+    const [owner, repo, id] = path.slice(6).split('/');
+    history.replaceState(null, '', location.pathname + location.search + '#/grocery');
+    if (owner && repo && id) {
+      localStorage.setItem(JOIN_KEY, JSON.stringify({ owner, repo, id }));
+      if (!getConn()) { location.hash = '#/setup'; return; }
+    }
+    return render();
+  }
   if (!getConn() && path !== '/setup') { location.hash = '#/setup'; return; }
+  if (getConn() && localStorage.getItem(JOIN_KEY)) {
+    const j = JSON.parse(localStorage.getItem(JOIN_KEY));
+    localStorage.removeItem(JOIN_KEY);
+    setTimeout(() => joinSheet(j.owner, j.repo, j.id), 300);
+  }
+  if (!prefs.tracking && TRACK_ONLY.test(path)) { location.replace('#/recipes'); return; }
+  household.watch(/^\/(grocery|dinners)$/.test(path));
   let view = null, params = [];
   for (const [re, fn] of routes) {
     const m = re.exec(path);
@@ -65,7 +95,7 @@ async function render({ soft = false } = {}) {
   page.innerHTML = out.html;
   viewEl.replaceChildren(page);
   out.mount?.(page);
-  current = { path, html: out.html, live: out.live !== false };
+  current = { path, html: out.html, live: out.live !== false, tab: out.tab };
   document.body.dataset.route = path.split('/')[1] || 'home';
   tabbar.hidden = out.tab === null || path === '/setup';
   tabbar.querySelectorAll('[data-tab]').forEach((a) => a.classList.toggle('on', a.dataset.tab === out.tab));
@@ -86,22 +116,32 @@ function softRender() {
 window.rerender = () => render({ soft: true });
 
 store.addEventListener('change', softRender);
+household.addEventListener('change', softRender);
+household.addEventListener('status', () => { if (/^#\/(grocery|dinners)/.test(location.hash)) softRender(); });
 store.addEventListener('status', () => {
   document.querySelectorAll('.sync-pill').forEach((p) => { p.outerHTML = syncPill(); });
 });
 addEventListener('hashchange', () => render());
 
-// Tab bar
-tabbar.innerHTML = `
-  <a href="#/" data-tab="home">${icon('star', 23)}<span>Favorites</span></a>
-  <a href="#/log" data-tab="log">${icon('list', 23)}<span>Log</span></a>
-  <button class="tab-cam" data-cam aria-label="Snap a meal">${icon('camera', 28)}</button>
-  <a href="#/recipes" data-tab="recipes">${icon('book', 23)}<span>Recipes</span></a>
-  <a href="#/settings" data-tab="more">${icon('sliders', 23)}<span>More</span></a>`;
-tabbar.querySelector('[data-cam]').addEventListener('click', () => openCamera());
-tabbar.querySelector('[data-tab="log"]').addEventListener('click', (e) => {
-  if (location.hash.startsWith('#/log')) { e.preventDefault(); go('#/log'); }
-});
+// Tab bar (food tracking off: just recipes, dinners and groceries)
+export function drawTabbar() {
+  applyPrefs();
+  const t = prefs.tracking;
+  tabbar.style.setProperty('--tabs', t ? 6 : 4);
+  tabbar.innerHTML = `
+    ${t ? `<a href="#/" data-tab="home">${icon('plusCircle', 23)}<span>Add</span></a>
+    <a href="#/log" data-tab="log">${icon('list', 23)}<span>Log</span></a>` : ''}
+    <a href="#/recipes" data-tab="recipes">${icon('book', 23)}<span>Recipes</span></a>
+    <a href="#/dinners" data-tab="dinners">${icon('calendar', 23)}<span>Dinners</span></a>
+    <a href="#/grocery" data-tab="grocery">${icon('cart', 23)}<span>Groceries</span></a>
+    <a href="#/settings" data-tab="more">${icon('sliders', 23)}<span>More</span></a>`;
+  tabbar.querySelector('[data-tab="log"]')?.addEventListener('click', (e) => {
+    if (location.hash.startsWith('#/log')) { e.preventDefault(); go('#/log'); }
+  });
+  if (current) tabbar.querySelectorAll('[data-tab]').forEach((a) => a.classList.toggle('on', a.dataset.tab === current.tab));
+}
+window.drawTabbar = drawTabbar;
+drawTabbar();
 
 // Pull down to sync
 let pullY = null;
@@ -159,7 +199,8 @@ function registerServiceWorker() {
 async function boot() {
   const c = getConn();
   if (c) await connect(c);
-  resumeClaude();
+  if (prefs.tracking) resumeClaude();
+  household.adoptFromConfig();
   await render();
   await handleShare();
   registerServiceWorker();

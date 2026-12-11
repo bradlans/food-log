@@ -6,6 +6,9 @@ import { getConn, connect, DEFAULT_CONN } from '../conn.js';
 import { GitHubApi } from '../gh.js';
 import { bookmarkletCode } from '../clip.js';
 import { askClaude, askClaudeButton } from '../claude.js';
+import { prefs } from '../prefs.js';
+import { shareSheet } from '../plan.js';
+import { isShared } from '../household.js';
 
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
 
@@ -57,9 +60,12 @@ const tokenSteps = `
   </ol>`;
 
 export async function setupView() {
-  const c = { ...DEFAULT_CONN, ...(getConn() || {}) };
+  let join = null;
+  try { join = JSON.parse(localStorage.getItem('foodlog:pendingJoin') || 'null'); } catch { /* ignore */ }
+  const c = { ...DEFAULT_CONN, ...(getConn() || {}), ...(join ? { owner: join.owner, repo: join.repo } : {}) };
   const html = `
   <div class="setup">
+    ${join ? `<div class="importing-card">${icon('users', 20)}<div><b>You’re invited to a shared grocery list</b><p>Paste the GitHub key you were sent below. The repo is filled in for you.</p></div></div>` : ''}
     <div class="setup-hero">
       <div class="logo-mark">${icon('leaf', 34)}</div>
       <h1>Food Log</h1>
@@ -68,8 +74,9 @@ export async function setupView() {
     <section class="card">
       <h2>Connect your data repo</h2>
       <p class="muted">Your log, photos and recipes are saved as files in your private GitHub repo, so Claude can read and update them.</p>
-      ${tokenSteps}
+      ${join ? '' : tokenSteps}
       ${connForm(c, { submitLabel: 'Connect' })}
+      <label class="check-row"><input type="checkbox" data-notrack ${join ? 'checked' : ''}><span><b>Just recipes, dinners and groceries</b><small>Turns off food tracking (favorites, log, photos) on this phone. You can change it under More.</small></span></label>
     </section>
     <button class="btn ghost block" data-act="demo">${icon('play', 18)} Just try it (demo, stays on this phone)</button>
   </div>`;
@@ -78,8 +85,13 @@ export async function setupView() {
     tab: null,
     live: false,
     mount(el) {
-      el.querySelector('[data-conn]').addEventListener('submit', (e) => { e.preventDefault(); submitConn(e.target); });
-      bind(el, { demo: async () => { await connect({ mode: 'demo' }); toast('Demo mode · nothing leaves this phone'); go('#/'); } });
+      el.querySelector('[data-conn]').addEventListener('submit', (e) => {
+        e.preventDefault();
+        prefs.tracking = !el.querySelector('[data-notrack]').checked;
+        window.drawTabbar?.();
+        submitConn(e.target);
+      });
+      bind(el, { demo: async () => { prefs.tracking = !el.querySelector('[data-notrack]').checked; window.drawTabbar?.(); await connect({ mode: 'demo' }); toast('Demo mode · nothing leaves this phone'); go('#/'); } });
     },
   };
 }
@@ -109,6 +121,13 @@ export async function settingsView() {
   const html = `
   <header class="top"><div><p class="eyebrow">Settings</p><h1>More</h1></div>${syncPill()}</header>
 
+  <section class="card links">
+    ${prefs.tracking ? `<a href="#/stats">${icon('chart', 20)}<span>Stats &amp; trends</span>${icon('right', 18)}</a>` : ''}
+    <button data-act="share">${icon('users', 20)}<span>${isShared() ? 'Shared grocery list &amp; dinners' : 'Share groceries &amp; dinners'}</span>${icon('right', 18)}</button>
+    <label class="switch-row"><span class="sw-ic">${icon('utensils', 20)}</span><span><b>Food tracking</b><small>${prefs.tracking ? 'On: favorites, log, photos and stats' : 'Off: just recipes, dinners and groceries'}</small></span>
+      <input type="checkbox" class="switch" data-track ${prefs.tracking ? 'checked' : ''} aria-label="Food tracking"></label>
+  </section>
+
   <section class="card">
     <div class="section-head tight"><h2>${icon('cloud', 20)} Sync</h2><button class="btn soft sm" data-act="sync">${icon('refresh', 16)} Sync now</button></div>
     <dl class="kv">
@@ -119,7 +138,7 @@ export async function settingsView() {
     </dl>
   </section>
 
-  <section class="card">
+  <section class="card track-only">
     <h2>${icon('heart', 20)} Daily goals</h2>
     <form class="stack" data-goals>
       <div class="row gap">
@@ -135,7 +154,7 @@ export async function settingsView() {
     </form>
   </section>
 
-  <section class="card">
+  <section class="card track-only">
     <h2>${icon('sparkles', 20)} Claude review</h2>
     <p>Claude estimates everything marked pending, writes a note on each entry and a daily summary, and saves it back. It only runs when you ask.</p>
     ${askClaudeButton({ pending: await store.pendingCount() })}
@@ -162,7 +181,7 @@ export async function settingsView() {
   </details>
 
   <section class="card links">
-    <a href="#/favorites">${icon('star', 20)}<span>Manage favorites</span>${icon('right', 18)}</a>
+    ${prefs.tracking ? `<a href="#/favorites">${icon('star', 20)}<span>Manage favorites</span>${icon('right', 18)}</a>` : ''}
     <button data-act="paprika">${icon('upload', 20)}<span>Import Paprika recipes</span>${icon('right', 18)}</button>
     <button data-act="install">${icon('home', 20)}<span>Add to home screen</span>${icon('right', 18)}</button>
   </section>
@@ -186,6 +205,12 @@ export async function settingsView() {
     mount(el) {
       el.querySelector('[data-conn]').addEventListener('submit', (e) => { e.preventDefault(); submitConn(e.target); });
       el.querySelector('[data-bm]').addEventListener('click', (e) => { e.preventDefault(); toast('Drag it to your bookmarks bar, or use Copy on a phone.'); });
+      el.querySelector('[data-track]').addEventListener('change', (e) => {
+        prefs.tracking = e.target.checked;
+        window.drawTabbar?.();
+        window.rerender();
+        toast(e.target.checked ? 'Food tracking is on' : 'Food tracking is off. Just recipes, dinners and groceries.');
+      });
       el.querySelector('[data-goals]').addEventListener('submit', async (e) => {
         e.preventDefault();
         const f = e.target;
@@ -196,6 +221,7 @@ export async function settingsView() {
       bind(el, {
         sync: async () => { await store.sync(); toast(store.error ? esc(store.error.message) : 'Up to date', { kind: store.error ? 'warn' : '' }); },
         paprika: () => pickPaprika(),
+        share: () => shareSheet(),
         askClaude: () => askClaude(),
         update: () => checkForUpdate(),
         copyBm: async () => {

@@ -28,7 +28,7 @@ export async function recipesView() {
   <div class="chips-row">
     <button class="fchip ${!ui.tag ? 'on' : ''}" data-act="tag" data-tag="">All</button>
     <button class="fchip ${ui.tag === '★' ? 'on' : ''}" data-act="tag" data-tag="★">${icon('star', 14)} Favorites</button>
-    <button class="fchip ${ui.tag === '♥' ? 'on' : ''}" data-act="tag" data-tag="♥">${icon('heart', 14)} Heart-smart</button>
+    <button class="fchip track-only ${ui.tag === '♥' ? 'on' : ''}" data-act="tag" data-tag="♥">${icon('heart', 14)} Heart-smart</button>
     ${tags.map((t) => `<button class="fchip ${ui.tag === t ? 'on' : ''}" data-act="tag" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}
   </div>
   <div class="recipe-grid" data-grid></div>
@@ -47,7 +47,7 @@ export async function recipesView() {
       </div>
       <div class="rcard-body">
         <b>${esc(r.title || hostOf(r.sourceUrl) || 'Untitled')}</b>
-        <div class="rcard-meta">${time ? `<span>${icon('clock', 13)} ${fmtMinutes(time)}</span>` : ''}${rt ? hearts(rt) : r.nutrition?.status === 'pending' && !importing ? '<span class="muted">nutrition pending</span>' : ''}</div>
+        <div class="rcard-meta">${time ? `<span>${icon('clock', 13)} ${fmtMinutes(time)}</span>` : ''}<span class="track-only">${rt ? hearts(rt) : r.nutrition?.status === 'pending' && !importing ? '<span class="muted">nutrition pending</span>' : ''}</span></div>
       </div>
     </a>`;
   };
