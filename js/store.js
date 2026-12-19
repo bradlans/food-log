@@ -416,6 +416,8 @@ class Store extends EventTarget {
       if (r.suggestion?.status === 'revise') { keys.push(`v:${r.id}:${r.suggestion.feedback?.at || ''}`); recipes++; }
       if (st === 'scan') { keys.push('s:' + r.id); recipes++; }
       else if (r.nutrition?.status === 'pending' && st !== 'pending' && st !== 'failed') { keys.push('r:' + r.id); recipes++; }
+      // Every recipe gets a drawn picture, unless it has the user's own photo.
+      if (!r.imageArt && !(r.image && !r.imageUrl) && st !== 'pending' && st !== 'failed' && st !== 'scan' && r.title) keys.push('p:' + r.id);
     }
     return { keys, entries, recipes };
   }

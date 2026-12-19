@@ -75,6 +75,8 @@ export async function recipeEditView([id]) {
         if (newPhoto) {
           data.image = `recipes/photos/${r.id}-${Date.now().toString(36)}.jpg`;
           photos[data.image] = newPhoto;
+          data.imageArt = false; // the user's own photo wins over a drawn picture
+          data.imageUrl = null;
         }
         const changedFood = JSON.stringify(data.ingredients) !== JSON.stringify(r.ingredients || []) || data.servings !== r.servings;
         if (isNew) {
