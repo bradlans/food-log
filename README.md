@@ -5,7 +5,7 @@ A personal, phone-first food log and recipe box aimed at lowering LDL: it tracks
 **App:** <https://bradlans.github.io/food-log/> · **Data:** private repo `bradlans/food-log-data`
 
 - Log a meal in seconds: one-tap favorites (hold for ½×, 2×…), a photo, or a quick text line. Meals are auto-tagged breakfast / lunch / dinner / snack by time.
-- No nutrition lookups while eating. Photos and text are saved as **pending**; later you tap **Review** (or say “check my food log” on your computer) and everything is estimated in one batch and written back.
+- No nutrition lookups while eating. Photos and text are saved as **pending**; a moment later the review runs by itself, estimates everything in one batch and writes it back (you can also say “check my food log” on your computer).
 - Day view with sat-fat and fiber rings against your goals (≤ 15 g, ≥ 30 g), per-entry notes and a daily review summary.
 - Recipe box: paste or share a recipe URL (schema.org Recipe import), **snap or upload a photo of a recipe** (cookbook page, card, handwriting; one photo per page) and the review turns it into a recipe, edit or write recipes by hand, servings scaler, checkable ingredients, cooking mode that keeps the screen on, tags, search, favorites, Paprika import, a cholesterol-friendly rating with swaps once analyzed, and “Log a serving”.
 - Works offline: changes queue on the phone and sync when you're back online.
@@ -21,16 +21,23 @@ A personal, phone-first food log and recipe box aimed at lowering LDL: it tracks
 1. Create a token: GitHub → Settings → Developer settings → **Fine-grained tokens** → *Generate new token* (<https://github.com/settings/personal-access-tokens/new>)
    - Name: `Food Log phone` · Expiration: 1 year
    - Repository access: **Only select repositories** → `food-log-data`
-   - Permissions → Repository permissions → **Contents: Read and write** and **Actions: Read and write** (the second is for the *Review* button)
+   - Permissions → Repository permissions → **Contents: Read and write** and **Actions: Read and write** (the second lets the app start the review)
 2. On the phone, open <https://bradlans.github.io/food-log/> in Chrome, paste the token, tap **Connect**.
 3. Chrome menu ⋮ → **Add to Home screen** / **Install app**. Once installed, *Share* on any recipe page in Chrome lists **Food Log**, which saves the recipe.
 4. For sites that block automatic imports (Allrecipes and friends), set up the **Save to Food Log** bookmark: *More → Save recipes from Chrome* has a copy button and the steps. On a recipe page, type `Save to Food Log` in the address bar and tap the bookmark; it reads the recipe from the page you have open and saves it.
 
 The token is stored only in that phone's browser storage. Tap *More → Disconnect* to remove it.
 
-## Review button
+## Automatic review
 
-The app's **Review** button starts the data repo's review GitHub Action (`claude-review.yml`), which runs Claude Code on the same batch review as “check my food log” and pushes the results; the app follows the run and refreshes when it's done. It never runs on its own, except right after you save a recipe photo. The button is always tappable: if changes are still uploading or you're offline, the review is queued and starts by itself once they're up; tapped during a run, it queues one more run right after. One-time setup: give the phone's token **Actions: Read and write**, and add the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (made with `claude setup-token`) to `food-log-data`.
+There is no review button. Whenever something needs estimating (a meal photo or text, a recipe needing nutrition, a recipe photo), the app starts the data repo's review GitHub Action (`claude-review.yml`) about 45 seconds later (5 seconds for a recipe photo), so several adds go in one run. Claude Code runs the same batch review as “check my food log” and pushes the results; the app follows the run and refreshes when it's done. A small status line on Add, Log and More says what's pending and what the review is doing.
+
+- Offline or still uploading: it waits and starts once the changes are up.
+- Something added during a run: one more run follows.
+- A run fails or can't start (token permission, setup): it tries again the next time the app is opened.
+- Items a finished review left pending aren't retried until an app open at least 12 hours later, so a stuck item can't loop.
+
+One-time setup: give the phone's token **Actions: Read and write**, and add the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (made with `claude setup-token`) to `food-log-data`.
 
 ## Sharing the grocery list and dinners
 
@@ -58,7 +65,7 @@ js/clip.js        the Save to Food Log bookmark (code + decoding)
 js/household.js   grocery list / usual items / dinner plan: one JSON file, merged on sync, shareable
 js/plan.js        grocery and dinner sheets (ingredients to list, plan a dinner, share, join)
 js/prefs.js       per-phone preferences (food tracking on/off)
-js/review.js      the Review button: start/queue the review Action and follow it
+js/review.js      automatic review: start/queue the review Action, follow it, status line
 js/views/grocery.js, dinners.js, stats.js
 js/recipeParse.js copy of the data repo's tools/recipe-parse.mjs
 js/views/*.js     screens

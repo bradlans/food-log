@@ -2,7 +2,7 @@ import { store } from '../store.js';
 import { icon, bind, ring, syncPill, photoImg, hydratePhotos, emptyState, go } from '../ui.js';
 import { esc, ymd, addDays, fmtDay, fmtDayLong, fmtTime, MEAL_LABEL } from '../util.js';
 import { sum, fmt, chips } from '../nutrition.js';
-import { requestReview, reviewButton } from '../review.js';
+import { reviewStatus } from '../review.js';
 import { entrySheet, textSheet, openCamera, pickRecipeSheet } from '../actions.js';
 
 export async function logView([date]) {
@@ -54,7 +54,7 @@ export async function logView([date]) {
       <div class="sol"><b>${fmt(t.solubleFiber)}<small>g</small></b><span>soluble${goals.solubleFiberMin ? ` / ${goals.solubleFiberMin}` : ''}</span></div>
       <div class="protein"><b>${fmt(t.protein)}<small>g</small></b><span>protein${goals.protein ? ` / ${goals.protein}` : ''}</span></div>
     </div>
-    ${pending ? `<div class="pending-note">${icon('hourglass', 15)}<span><b>${pending} pending</b> not counted yet.</span></div>${reviewButton({ pending })}` : ''}
+    ${pending ? `<div class="pending-note">${icon('hourglass', 15)}<span><b>${pending} pending</b> not counted yet.</span></div>` : ''}${reviewStatus({ pending: 0 })}
   </section>
 
   ${day.summary?.text ? `<section class="card summary"><div class="summary-head">${icon('sparkles', 18)}<b>Daily review</b></div><p>${esc(day.summary.text).replace(/\n/g, '<br>')}</p></section>` : ''}
@@ -78,7 +78,6 @@ export async function logView([date]) {
         camera: () => openCamera(),
         text: () => textSheet(),
         recipe: () => pickRecipeSheet({ date }),
-        review: () => requestReview(),
         open: (b) => { const e = day.entries.find((x) => x.id === b.dataset.id); if (e) entrySheet(date, e); },
       });
       el.querySelector('[data-pick]').addEventListener('change', (ev) => ev.target.value && go(`#/log/${ev.target.value}`));

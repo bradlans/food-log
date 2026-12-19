@@ -397,6 +397,28 @@ class Store extends EventTarget {
     return n;
   }
 
+  /** Everything the review would work on: pending log entries (recent days),
+   *  recipes waiting for nutrition, and recipe photos to read. Keys are stable ids. */
+  async pendingItems(days = 21) {
+    const today = ymd();
+    const paths = [];
+    for (let i = 0; i < days; i++) {
+      const p = dayPath(addDays(today, -i));
+      if (this.tree[p] || this.outbox.some((op) => opPaths(op).includes(p))) paths.push(p);
+    }
+    const D = await this.docs(paths);
+    const keys = [];
+    let entries = 0;
+    for (const p of paths) for (const e of D[p]?.entries || []) if (e.status === 'pending') { keys.push('e:' + e.id); entries++; }
+    let recipes = 0;
+    for (const r of await this.recipes()) {
+      const st = r.import?.status;
+      if (st === 'scan') { keys.push('s:' + r.id); recipes++; }
+      else if (r.nutrition?.status === 'pending' && st !== 'pending' && st !== 'failed') { keys.push('r:' + r.id); recipes++; }
+    }
+    return { keys, entries, recipes };
+  }
+
   /** Poll for the recipe importer's commit. */
   pollSoon() {
     if (this.pollTimer) return;

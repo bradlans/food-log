@@ -3,7 +3,7 @@
 import { store } from './store.js';
 import { icon, toast, go, syncPill } from './ui.js';
 import { getConn, connect } from './conn.js';
-import { resumeReview } from './review.js';
+import { startAutoReview } from './review.js';
 import { addRecipeFromUrl, receiveClip } from './actions.js';
 import { prefs, applyPrefs } from './prefs.js';
 import { household } from './household.js';
@@ -199,7 +199,7 @@ function registerServiceWorker() {
 async function boot() {
   const c = getConn();
   if (c) await connect(c);
-  if (prefs.tracking) resumeReview();
+  if (prefs.tracking) startAutoReview();
   household.adoptFromConfig();
   await render();
   await handleShare();

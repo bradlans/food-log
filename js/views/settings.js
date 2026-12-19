@@ -5,7 +5,7 @@ import { pickPaprika } from '../actions.js';
 import { getConn, connect, DEFAULT_CONN } from '../conn.js';
 import { GitHubApi } from '../gh.js';
 import { bookmarkletCode } from '../clip.js';
-import { requestReview, reviewButton } from '../review.js';
+import { reviewStatus } from '../review.js';
 import { prefs } from '../prefs.js';
 import { shareSheet } from '../plan.js';
 import { isShared } from '../household.js';
@@ -156,9 +156,9 @@ export async function settingsView() {
 
   <section class="card track-only">
     <h2>${icon('sparkles', 20)} Review</h2>
-    <p>The review estimates everything marked pending, writes a note on each entry and a daily summary, and saves it back. It only runs when you ask.</p>
-    ${reviewButton({ pending: await store.pendingCount() })}
-    <p class="muted small">Takes 2–4 minutes on GitHub; the app updates itself when it's done. Tap it any time: if changes are still uploading, it waits and starts on its own.</p>
+    <p>Everything you add is reviewed automatically: meals are estimated with a note on each and a daily summary, recipes get their nutrition, and recipe photos become recipes. It starts a moment after you add something, waits if you're offline, and tries again the next time you open the app if something goes wrong.</p>
+    ${reviewStatus({ pending: await store.pendingCount() }) || `<p class="muted small">${icon('check', 14)} Nothing waiting.</p>`}
+    <p class="muted small">Takes a minute or two on GitHub; the app updates itself when it's done.</p>
     <details class="mini-details"><summary>First-time setup</summary>
       <ol class="howto">
         <li>Your GitHub token needs <b>Actions: Read and write</b> as well as Contents. Edit it at <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">GitHub → Fine-grained tokens ${icon('external', 13)}</a>; the token itself stays the same.</li>
@@ -222,7 +222,6 @@ export async function settingsView() {
         sync: async () => { await store.sync(); toast(store.error ? esc(store.error.message) : 'Up to date', { kind: store.error ? 'warn' : '' }); },
         paprika: () => pickPaprika(),
         share: () => shareSheet(),
-        review: () => requestReview(),
         update: () => checkForUpdate(),
         copyBm: async () => {
           try { await navigator.clipboard.writeText(bm); toast('Copied. Now paste it as the bookmark’s URL.'); }

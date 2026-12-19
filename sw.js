@@ -1,5 +1,5 @@
 // Offline app shell. Bump VERSION when shipping changes.
-const VERSION = 'v9';
+const VERSION = 'v10';
 const CACHE = `foodlog-${VERSION}`;
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',

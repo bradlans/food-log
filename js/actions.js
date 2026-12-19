@@ -252,7 +252,7 @@ export function entrySheet(date, e) {
   s.el.querySelector('[data-redo]')?.addEventListener('click', async () => {
     s.close();
     await store.enqueue('entry.update', { date, id: e.id, patch: { status: 'pending', nutrition: null, claudeNote: null } });
-    toast('Marked pending for the next review');
+    toast('Sent back for review');
   });
   s.el.querySelector('[data-del]').addEventListener('click', async () => {
     if (await confirmDialog({ title: 'Delete this entry?', message: e.photo ? 'The photo is deleted too.' : '' })) {
@@ -457,7 +457,7 @@ async function saveScan(pages, title) {
   await store.enqueue('recipe.put', { recipe: r }, files);
   buzz();
   if (!demo) {
-    requestReview({ quiet: true });
+    requestReview({ delay: 5e3 });
     toast(`${icon('sparkles', 16)} Saved. Reading the recipe now; it fills in within a few minutes.`, { duration: 6000 });
   }
   go(`#/recipe/${r.id}`);

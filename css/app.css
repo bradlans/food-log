@@ -650,11 +650,12 @@ body.pull-ready .pull-indicator span { border-color: var(--primary); }
 .rpick-row > svg { color: var(--muted); flex: none; }
 .add-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
 
-/* Review button */
-.review-btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 12px; padding: 13px 16px; border-radius: 16px; border: 1.5px solid color-mix(in srgb, var(--primary) 45%, transparent); background: var(--primary-soft); color: var(--primary); font: inherit; font-weight: 650; font-size: 15px; }
-.review-btn:active { transform: scale(.98); }
-.review-btn.busy, .review-btn.ok { opacity: 1; border-style: dashed; }
-.review-btn.ok { border-style: solid; }
+/* Review status (automatic review) */
+.review-status { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 9px 12px; border-radius: 12px; background: var(--surface-2); color: var(--muted); font-size: 14px; }
+.review-status .ic { flex: none; }
+.review-status.busy { background: var(--primary-soft); color: var(--primary); }
+.review-status.ok { background: var(--primary-soft); color: var(--primary); }
+.review-status.warn { background: var(--warn-soft); color: var(--warn); }
 .mini-details { margin-top: 10px; font-size: 14px; }
 .mini-details summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 .card code { font-size: 13px; padding: 1px 5px; border-radius: 6px; background: var(--surface-2); }
