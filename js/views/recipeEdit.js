@@ -81,6 +81,7 @@ export async function recipeEditView([id]) {
           await store.enqueue('recipe.put', { recipe: { ...r, ...data, nutrition: { status: 'pending' } } }, photos);
         } else {
           if (changedFood && r.nutrition?.status === 'analyzed') data.nutrition = { status: 'pending', previous: r.nutrition };
+          if (changedFood && r.suggestion?.status === 'open') data.suggestion = null; // fresh suggestions for the new version
           if (r.import?.status === 'failed' && data.ingredients.length) data.import = { ...r.import, status: 'manual' };
           await store.enqueue('recipe.update', { id: r.id, patch: data, removeImage: newPhoto ? r.image : null }, photos);
         }

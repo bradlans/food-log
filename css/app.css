@@ -815,3 +815,15 @@ body.no-track .track-only { display: none !important; }
 .scan-pages.big { grid-template-columns: 1fr; }
 .scan-pages.big img { width: 100%; border-radius: 12px; display: block; }
 .importing-card .btn { margin-top: 8px; }
+
+/* Suggested recipe changes */
+.suggest-card { margin-top: 14px; }
+.suggest-card h2 { display: flex; align-items: center; gap: 6px; color: var(--primary); }
+.sug-list { list-style: none; margin: 10px 0 14px; padding: 0; }
+.sug { display: flex; gap: 12px; align-items: flex-start; padding: 10px 2px; border-bottom: 1px solid var(--border); cursor: pointer; font-size: 15px; line-height: 1.35; }
+.sug:last-child { border-bottom: 0; }
+.sug s { color: var(--muted); }
+.sug .ic { vertical-align: -2px; color: var(--muted); }
+.sug .box { width: 24px; height: 24px; flex: none; border-radius: 8px; border: 2px solid var(--border); display: grid; place-items: center; color: transparent; margin-top: 2px; transition: all .15s; }
+.sug.on .box { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
+.sug:not(.on) > span:last-child { opacity: .55; }

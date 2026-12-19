@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { icon, bind, hydratePhotos, photoImg, emptyState, hearts, toast, go, sheet } from '../ui.js';
-import { esc, hostOf, fmtMinutes } from '../util.js';
+import { esc, hostOf, fmtMinutes, localIso } from '../util.js';
 import { rating, chips } from '../nutrition.js';
 import { scaleLine, isHeader, headerText, formatNum } from '../ingredients.js';
 import { logRecipeSheet, favoriteSheet } from '../actions.js';
@@ -12,7 +12,7 @@ import { review } from '../review.js';
 const state = {}; // per-recipe UI state: {servings, checked:Set, done:Set}
 
 function st(r) {
-  if (!state[r.id]) state[r.id] = { servings: r.servings || null, checked: new Set(), done: new Set() };
+  if (!state[r.id]) state[r.id] = { servings: r.servings || null, checked: new Set(), done: new Set(), sugOff: new Set() };
   return state[r.id];
 }
 
@@ -25,6 +25,48 @@ function ingredientList(r, factor, s, { interactive = true } = {}) {
       <span class="box">${icon('check', 14)}</span><span>${qty ? `<b>${esc(qty)}</b> ${esc(rest.trimStart())}` : esc(rest)}</span></li>`;
   }).join('');
 }
+
+/** The recipe with the chosen suggested changes made. */
+export function applyChanges(r, changes) {
+  const ingredients = [...(r.ingredients || [])];
+  const steps = [...(r.steps || [])];
+  for (const ch of changes) {
+    const list = ch.kind === 'step' ? steps : ingredients;
+    const i = ch.from ? list.indexOf(ch.from) : -1;
+    if (ch.from && i < 0) continue; // the recipe was edited since; skip that one
+    if (ch.from && ch.to) list[i] = ch.to;
+    else if (ch.from) list.splice(i, 1);
+    else if (ch.to) list.push(ch.to);
+  }
+  return { ingredients, steps };
+}
+
+function suggestionCard(r, s, per) {
+  const sg = r.suggestion;
+  if (sg?.status !== 'open' || !sg.changes?.length) return '';
+  const after = sg.perServing;
+  const line = (ch, i) => {
+    const what = ch.from && ch.to ? `<s>${esc(ch.from)}</s> ${icon('right', 14)} <b>${esc(ch.to)}</b>`
+      : ch.from ? `Remove <s>${esc(ch.from)}</s>` : `Add <b>${esc(ch.to)}</b>`;
+    return `<li class="sug ${s.sugOff.has(i) ? '' : 'on'}" data-act="sug" data-i="${i}">
+      <span class="box">${icon('check', 14)}</span>
+      <span><small class="muted">${ch.kind === 'step' ? 'Step' : 'Ingredient'}</small><br>${what}${ch.why ? `<br><small class="muted">${esc(ch.why)}</small>` : ''}</span></li>`;
+  };
+  return `
+    <section class="card suggest-card">
+      <div class="section-head"><h2>${icon('leaf', 18)} Suggested changes</h2></div>
+      ${after && per ? `<p class="small">Per serving: sat fat <b>${per.satFat} → ${after.satFat} g</b>, fiber <b>${per.fiber} → ${after.fiber} g</b>${sg.note ? `. ${esc(sg.note)}` : ''}</p>` : sg.note ? `<p class="small">${esc(sg.note)}</p>` : ''}
+      <ul class="sug-list">${sg.changes.map(line).join('')}</ul>
+      <div class="row gap">
+        <button class="btn primary grow" data-act="sugApply">${icon('check', 18)} <span data-sugcount>${sugLabel(sg, s)}</span></button>
+        <button class="btn ghost" data-act="sugDismiss">Dismiss</button>
+      </div>
+    </section>`;
+}
+const sugLabel = (sg, s) => {
+  const n = sg.changes.length - s.sugOff.size;
+  return n === sg.changes.length ? 'Apply changes' : n ? `Apply ${n} change${n > 1 ? 's' : ''}` : 'Pick a change';
+};
 
 const toListLabel = (s) => (s.checked.size ? `Add ${s.checked.size} checked to grocery list` : 'Add ingredients to grocery list');
 
@@ -85,6 +127,8 @@ export async function recipeView([id]) {
         <button class="btn soft sm" data-act="analyze">${icon('sparkles', 16)} Analyze</button></div>`}
     </section>
 
+    ${suggestionCard(r, s, per)}
+
     <div class="action-row">
       ${prefs.tracking ? `<button class="btn primary lg grow" data-act="log">${icon('plus', 20)} Log a serving</button>` : ''}
       <button class="btn ${prefs.tracking ? 'soft' : 'primary grow'} lg" data-act="plan" aria-label="Plan for dinner">${icon('calendar', 18)}${prefs.tracking ? '' : ' Plan for dinner'}</button>
@@ -131,6 +175,41 @@ export async function recipeView([id]) {
         fav: () => {
           if (!per) { toast('Favorites need nutrition. It’ll be ready after this recipe is analyzed.', { kind: 'warn' }); return; }
           favoriteSheet(null, { fromRecipe: r });
+        },
+        sug: (li) => {
+          const i = +li.dataset.i;
+          s.sugOff.has(i) ? s.sugOff.delete(i) : s.sugOff.add(i);
+          li.classList.toggle('on');
+          el.querySelector('[data-sugcount]').textContent = sugLabel(r.suggestion, s);
+        },
+        sugApply: async () => {
+          const sg = r.suggestion;
+          const picked = sg.changes.filter((_, i) => !s.sugOff.has(i));
+          if (!picked.length) return;
+          const all = picked.length === sg.changes.length;
+          const made = applyChanges(r, picked);
+          const at = localIso();
+          const before = { ingredients: r.ingredients, steps: r.steps, nutrition: r.nutrition, suggestion: sg };
+          const patch = {
+            ...made,
+            suggestion: { ...sg, status: 'applied', applied: picked.length, at },
+            // Every change taken: the review already worked out the new numbers. Some: re-check.
+            nutrition: all && sg.perServing
+              ? { status: 'analyzed', perServing: sg.perServing, note: sg.note || '', swaps: [], at }
+              : { status: 'pending', previous: r.nutrition },
+            updatedAt: at,
+          };
+          s.sugOff.clear();
+          await store.enqueue('recipe.update', { id: r.id, patch });
+          toast(all ? 'Recipe updated' : 'Recipe updated · nutrition will be re-checked', {
+            duration: 8000,
+            actions: [{ label: 'Undo', onClick: () => store.enqueue('recipe.update', { id: r.id, patch: { ...before, updatedAt: localIso() } }) }],
+          });
+        },
+        sugDismiss: async () => {
+          const sg = r.suggestion;
+          await store.enqueue('recipe.update', { id: r.id, patch: { suggestion: { ...sg, status: 'dismissed', at: localIso() } } });
+          toast('Suggestions dismissed', { actions: [{ label: 'Undo', onClick: () => store.enqueue('recipe.update', { id: r.id, patch: { suggestion: sg } }) }] });
         },
         analyze: async () => { await store.enqueue('recipe.update', { id: r.id, patch: { nutrition: { status: 'pending' } } }); toast('Analyzing it in a few minutes'); },
         less: () => { s.servings = Math.max(0.5, (s.servings || 1) - (s.servings <= 2 ? 0.5 : 1)); window.rerender(); },
