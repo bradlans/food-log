@@ -2,7 +2,7 @@ import { store } from '../store.js';
 import { icon, bind, longPress, syncPill, photoImg, hydratePhotos, sheet, toast, sheetSettled } from '../ui.js';
 import { esc, ymd, greeting, fmtDayLong } from '../util.js';
 import { sum, fmt } from '../nutrition.js';
-import { askClaude, askClaudeButton } from '../claude.js';
+import { requestReview, reviewButton } from '../review.js';
 import { logFavorite, portionSheet, favoriteSheet, textSheet, openCamera, pickRecipeSheet } from '../actions.js';
 
 export async function homeView() {
@@ -22,7 +22,7 @@ export async function homeView() {
   <section class="capture">
     <button class="capture-main" data-act="camera">
       <span class="capture-icon">${icon('camera', 30)}</span>
-      <span><b>Snap a meal</b><small>Photo now, Claude analyzes later</small></span>
+      <span><b>Snap a meal</b><small>Photo now, analyzed later</small></span>
     </button>
     <div class="capture-side">
       <button class="capture-mini" data-act="text">${icon('type', 22)}<span>Type it</span></button>
@@ -44,7 +44,7 @@ export async function homeView() {
       ${pending ? `<span class="pending-badge">${icon('hourglass', 13)} ${pending} pending</span>` : `<span class="muted">${icon('right', 16)}</span>`}
     </div>
   </a>
-  ${pending ? askClaudeButton({ pending }) : ''}
+  ${pending ? reviewButton({ pending }) : ''}
 
   <section>
     <div class="section-head"><h2>Favorites</h2><a class="link" href="#/favorites">${icon('pencil', 15)} Manage</a></div>
@@ -68,7 +68,7 @@ export async function homeView() {
       bind(el, {
         camera: () => openCamera(),
         recipe: () => pickRecipeSheet(),
-        askClaude: () => askClaude(),
+        review: () => requestReview(),
         text: () => textSheet(),
         newfav: () => favoriteSheet(),
         log: (b) => { const f = favs.find((x) => x.id === b.dataset.id); if (f) { b.classList.add('pop'); logFavorite(f); } },

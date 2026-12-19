@@ -1,7 +1,7 @@
 {
   "name": "Food Log",
   "short_name": "Food Log",
-  "description": "Snap meals fast; Claude estimates saturated fat and fiber later. Recipe box included.",
+  "description": "Snap meals fast; saturated fat and fiber are estimated later. Recipe box included.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

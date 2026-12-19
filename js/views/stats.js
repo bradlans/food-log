@@ -121,7 +121,7 @@ export async function statsView() {
     <span class="icon-btn ghost"></span>
   </header>
   <div class="chips-row">${RANGES.map(([k, l]) => `<button class="fchip ${ui.range === k ? 'on' : ''}" data-act="range" data-r="${k}">${l}</button>`).join('')}</div>
-  ${!days.length ? emptyState('chart', 'No analyzed days yet', ui.range === 'all' ? 'Log meals and let Claude analyze them; your trends show up here.' : 'Nothing analyzed in this range. Try a longer one.') : `
+  ${!days.length ? emptyState('chart', 'No analyzed days yet', ui.range === 'all' ? 'Log meals and review them; your trends show up here.' : 'Nothing analyzed in this range. Try a longer one.') : `
   <p class="hint">${days.length} day${days.length > 1 ? 's' : ''} tracked since ${esc(short(days[0].date))}. Goals count finished days only${days.some((d) => d.date === today) ? ' (today is still going)' : ''}.</p>
 
   <section class="stat-grid">

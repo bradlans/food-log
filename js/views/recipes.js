@@ -9,6 +9,7 @@ const ui = { q: '', tag: '', sort: 'recent' };
 export function recipeThumb(r, cls = 'rimg') {
   if (r.image) return photoImg(r.image, cls, r.title);
   if (r.imageUrl) return `<img class="${cls}" src="${esc(r.imageUrl)}" alt="" referrerpolicy="no-referrer" loading="lazy" onerror="this.remove()">`;
+  if (r.import?.pages?.length) return photoImg(r.import.pages[0], cls, r.title);
   return '';
 }
 
@@ -36,6 +37,7 @@ export async function recipesView() {
 
   const card = (r) => {
     const importing = r.import?.status === 'pending';
+    const scanning = r.import?.status === 'scan';
     const failed = r.import?.status === 'failed';
     const rt = r.nutrition?.status === 'analyzed' ? rating(r.nutrition.perServing) : null;
     const time = r.totalMin || (r.prepMin || 0) + (r.cookMin || 0);
@@ -43,11 +45,11 @@ export async function recipesView() {
     <a class="rcard ${importing ? 'importing' : ''}" href="#/recipe/${esc(r.id)}">
       <div class="rcard-img">${recipeThumb(r)}<span class="rph">${icon('utensils', 30)}</span>
         ${r.favorite ? `<span class="rstar">${icon('star', 16)}</span>` : ''}
-        ${importing ? `<span class="rbadge">${icon('refresh', 13, 'spin')} Importing</span>` : failed ? `<span class="rbadge warn">Needs import</span>` : ''}
+        ${importing ? `<span class="rbadge">${icon('refresh', 13, 'spin')} Importing</span>` : scanning ? `<span class="rbadge">${icon('hourglass', 13)} Reading photo</span>` : failed ? `<span class="rbadge warn">Needs import</span>` : ''}
       </div>
       <div class="rcard-body">
-        <b>${esc(r.title || hostOf(r.sourceUrl) || 'Untitled')}</b>
-        <div class="rcard-meta">${time ? `<span>${icon('clock', 13)} ${fmtMinutes(time)}</span>` : ''}<span class="track-only">${rt ? hearts(rt) : r.nutrition?.status === 'pending' && !importing ? '<span class="muted">nutrition pending</span>' : ''}</span></div>
+        <b>${esc(r.title || hostOf(r.sourceUrl) || (scanning ? 'Recipe from a photo' : 'Untitled'))}</b>
+        <div class="rcard-meta">${time ? `<span>${icon('clock', 13)} ${fmtMinutes(time)}</span>` : ''}<span class="track-only">${rt ? hearts(rt) : r.nutrition?.status === 'pending' && !importing && !scanning ? '<span class="muted">nutrition pending</span>' : ''}</span></div>
       </div>
     </a>`;
   };
@@ -71,7 +73,7 @@ export async function recipesView() {
         grid.innerHTML = list.map(card).join('');
         empty.innerHTML = list.length ? '' : all.length
           ? emptyState('search', 'No matches', 'Try another word or tag.')
-          : emptyState('book', 'Your recipe box is empty', 'Paste a recipe link, share one from Chrome, or import from Paprika.', `<button class="btn primary" data-act="add">${icon('plus', 18)} Add a recipe</button>`);
+          : emptyState('book', 'Your recipe box is empty', 'Paste a recipe link, snap a photo of one, share one from Chrome, or import from Paprika.', `<button class="btn primary" data-act="add">${icon('plus', 18)} Add a recipe</button>`);
         hydratePhotos(grid);
       };
       draw();

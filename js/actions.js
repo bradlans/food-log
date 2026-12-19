@@ -9,6 +9,7 @@ import { takePhoto } from './camera.js';
 import { readPaprikaFile, fromPaprika, base64ToBlob } from './paprika.js';
 import { decodeClip, clipToHtml, sameUrl } from './clip.js';
 import { extractRecipe } from './recipeParse.js';
+import { requestReview } from './review.js';
 
 const PORTIONS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3];
 const fmtX = (p) => ({ 0.25: '¼', 0.5: '½', 0.75: '¾', 1.5: '1½' }[p] || String(p)) + '×';
@@ -207,7 +208,7 @@ export function entrySheet(date, e) {
       <span class="muted">${fmtTime(e.time)} · ${MEAL_LABEL[e.meal]}</span></div>
     ${e.claudeNote ? `<div class="claude-note">${icon('sparkles', 16)}<p>${esc(e.claudeNote)}</p></div>` : ''}
     <form class="stack">
-      <label class="field"><span>${e.kind === 'photo' ? 'What it was' : 'Meal'}</span><input name="title" value="${esc(e.title)}" placeholder="${e.kind === 'photo' ? 'Claude fills this in' : ''}"></label>
+      <label class="field"><span>${e.kind === 'photo' ? 'What it was' : 'Meal'}</span><input name="title" value="${esc(e.title)}" placeholder="${e.kind === 'photo' ? 'Filled in by the review' : ''}"></label>
       <label class="field"><span>Note</span><input name="note" value="${esc(e.note || '')}" placeholder="half portion, restaurant…"></label>
       ${scalable ? `<label class="field"><span>Portion (×)</span><input name="portion" type="number" inputmode="decimal" step="any" min="0" value="${e.portion}"></label>` : ''}
       ${mealPicker(e.meal)}
@@ -346,6 +347,10 @@ export function addRecipeSheet() {
     </form>
     <div class="or"><span>or</span></div>
     <div class="stack">
+      <div class="row gap">
+        <button class="btn soft lg grow" data-scan>${icon('camera')} Photo of a recipe</button>
+        <button class="btn soft lg grow" data-upload>${icon('image')} Upload photos</button>
+      </div>
       <button class="btn soft lg" data-hand>${icon('type')} Write one by hand</button>
       <button class="btn soft lg" data-paprika>${icon('upload')} Import from Paprika</button>
     </div>
@@ -356,7 +361,106 @@ export function addRecipeSheet() {
     try { form.url.value = (await navigator.clipboard.readText()).trim(); } catch { form.url.focus(); toast('Long-press the box to paste'); }
   });
   s.el.querySelector('[data-hand]').addEventListener('click', () => { s.close(); go('#/recipe/new'); });
+  s.el.querySelector('[data-scan]').addEventListener('click', async () => { s.close(); await sheetSettled(); scanAddPage([]); });
+  s.el.querySelector('[data-upload]').addEventListener('click', async () => { s.close(); await sheetSettled(); scanUpload([]); });
   s.el.querySelector('[data-paprika]').addEventListener('click', () => { s.close(); pickPaprika(); });
+}
+
+// ---------- recipe from a photo ----------
+// A photo (or several, one per page) of a cookbook page, a recipe card or a
+// handwritten recipe. It's saved with import.status "scan"; the review reads
+// the pages and fills in the recipe, then works out its nutrition.
+
+const MAX_PAGES = 6;
+
+async function scanAddPage(pages) {
+  const shot = await takePhoto();
+  if (shot instanceof Blob) return scanSheet([...pages, shot]);
+  if (shot === 'gallery') return scanUpload(pages);
+  if (shot === 'denied') toast('Camera access is off for Food Log. Using your phone’s camera app instead.', { duration: 5000 });
+  if (shot === 'denied' || shot === 'unsupported') return scanUpload(pages, true);
+  if (pages.length) scanSheet(pages);
+}
+
+function scanUpload(pages, capture = false) {
+  document.querySelectorAll('input.picker').forEach((x) => x.remove());
+  const input = document.createElement('input');
+  input.className = 'picker';
+  input.type = 'file';
+  input.accept = 'image/*';
+  if (capture) input.setAttribute('capture', 'environment');
+  else input.multiple = true;
+  input.style.display = 'none';
+  document.body.appendChild(input);
+  input.onchange = async () => {
+    const files = [...input.files].slice(0, MAX_PAGES - pages.length);
+    input.remove();
+    if (!files.length) { if (pages.length) scanSheet(pages); return; }
+    const busy = toast(`${icon('refresh', 16, 'spin')} Preparing ${files.length > 1 ? 'photos' : 'photo'}…`, { duration: 30000 });
+    const out = [...pages];
+    for (const f of files) {
+      try { out.push(await resizeImage(f, 2000, 0.85)); } catch (e) { toast(e.message, { kind: 'warn' }); }
+    }
+    busy?.close?.();
+    if (out.length) scanSheet(out);
+  };
+  input.click();
+}
+
+function scanSheet(pages) {
+  const urls = pages.map((b) => URL.createObjectURL(b));
+  let keep = false;
+  const s = sheet(`
+    <h2>Recipe from a photo</h2>
+    <p class="muted small">Add a photo for each page. It's read at the review and turned into a recipe you can edit.</p>
+    <div class="scan-pages">
+      ${urls.map((u, i) => `<div class="scan-page"><img src="${u}" alt="Page ${i + 1}"><button type="button" class="icon-btn glass sm" data-rm="${i}" aria-label="Remove page ${i + 1}">${icon('x', 16)}</button><span>${i + 1}</span></div>`).join('')}
+    </div>
+    <form class="stack">
+      ${pages.length < MAX_PAGES ? `<div class="row gap">
+        <button type="button" class="btn soft grow" data-more>${icon('camera', 18)} Add a page</button>
+        <button type="button" class="btn soft grow" data-more-up>${icon('image', 18)} Upload</button>
+      </div>` : ''}
+      <label class="field"><span>Name (optional)</span><input name="title" placeholder="Read from the photo if left blank" autocomplete="off" enterkeyhint="done"></label>
+      <button class="btn primary xl" type="submit">${icon('sparkles')} Turn into a recipe</button>
+    </form>`, { cls: 'photo-sheet', onClose: () => { if (!keep) setTimeout(() => urls.forEach((u) => URL.revokeObjectURL(u)), 400); } });
+  const reopen = async (fn) => { s.close(); await sheetSettled(); fn(); };
+  s.el.querySelector('[data-more]')?.addEventListener('click', () => reopen(() => scanAddPage(pages)));
+  s.el.querySelector('[data-more-up]')?.addEventListener('click', () => reopen(() => scanUpload(pages)));
+  s.el.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => {
+    const rest = pages.filter((_, i) => i !== +b.dataset.rm);
+    reopen(() => (rest.length ? scanSheet(rest) : addRecipeSheet()));
+  }));
+  const form = s.el.querySelector('form');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    s.close();
+    await saveScan(pages, form.title.value.trim());
+  });
+}
+
+async function saveScan(pages, title) {
+  const id = uid('r');
+  const files = {};
+  const paths = pages.map((b, i) => {
+    const p = `recipes/scans/${id}-${i + 1}.jpg`;
+    files[p] = b;
+    return p;
+  });
+  const demo = store.api?.demo;
+  const r = newRecipe({
+    id, title,
+    import: demo
+      ? { status: 'failed', via: 'photo', pages: paths, error: 'Demo mode can’t read recipe photos.', requestedAt: localIso() }
+      : { status: 'scan', via: 'photo', pages: paths, requestedAt: localIso() },
+  });
+  await store.enqueue('recipe.put', { recipe: r }, files);
+  buzz();
+  if (!demo) {
+    requestReview({ quiet: true });
+    toast(`${icon('sparkles', 16)} Saved. Reading the recipe now; it fills in within a few minutes.`, { duration: 6000 });
+  }
+  go(`#/recipe/${r.id}`);
 }
 
 export function pickPaprika() {
@@ -471,7 +575,7 @@ export function logRecipeSheet(r, { date: forDay } = {}) {
       <label class="field compact"><span>Or exact servings</span><input name="exact" type="number" inputmode="decimal" step="any" min="0" placeholder="e.g. 1.25"></label>
       ${mealPicker(mealForTime(now))}
       <label class="field compact"><span>Time</span><input name="time" type="datetime-local" value="${toLocalInput(now.toISOString())}"></label>
-      <div class="preview-n" id="pn">${per ? chips(per) : `<p class="muted small">${icon('hourglass', 14)} Nutrition is pending. It's logged as pending and filled in when Claude analyzes the recipe.</p>`}</div>
+      <div class="preview-n" id="pn">${per ? chips(per) : `<p class="muted small">${icon('hourglass', 14)} Nutrition is pending. It's logged as pending and filled in when the recipe is analyzed.</p>`}</div>
       <button class="btn primary xl" type="submit">${icon('check')} Log it</button>
     </form>`);
   const form = s.el.querySelector('form');

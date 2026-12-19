@@ -5,7 +5,7 @@ import { pickPaprika } from '../actions.js';
 import { getConn, connect, DEFAULT_CONN } from '../conn.js';
 import { GitHubApi } from '../gh.js';
 import { bookmarkletCode } from '../clip.js';
-import { askClaude, askClaudeButton } from '../claude.js';
+import { requestReview, reviewButton } from '../review.js';
 import { prefs } from '../prefs.js';
 import { shareSheet } from '../plan.js';
 import { isShared } from '../household.js';
@@ -55,7 +55,7 @@ const tokenSteps = `
     <li>Open <a href="${TOKEN_URL}" target="_blank" rel="noopener">GitHub → New fine-grained token ${icon('external', 13)}</a> and sign in.</li>
     <li>Name it <b>Food Log phone</b>. Expiration: <b>1 year</b> (or longer).</li>
     <li>Repository access: <b>Only select repositories</b> → <b>food-log-data</b>.</li>
-    <li>Permissions → Repository → <b>Contents: Read and write</b> and <b>Actions: Read and write</b> (for the Ask Claude button). Leave everything else.</li>
+    <li>Permissions → Repository → <b>Contents: Read and write</b> and <b>Actions: Read and write</b> (for the Review button). Leave everything else.</li>
     <li>Generate, copy the token, and paste it below. It stays on this phone only.</li>
   </ol>`;
 
@@ -69,11 +69,11 @@ export async function setupView() {
     <div class="setup-hero">
       <div class="logo-mark">${icon('leaf', 34)}</div>
       <h1>Food Log</h1>
-      <p>Snap meals in seconds. Claude does the nutrition later, focused on <b>saturated fat</b> and <b>fiber</b>.</p>
+      <p>Snap meals in seconds. The nutrition is worked out later, focused on <b>saturated fat</b> and <b>fiber</b>.</p>
     </div>
     <section class="card">
       <h2>Connect your data repo</h2>
-      <p class="muted">Your log, photos and recipes are saved as files in your private GitHub repo, so Claude can read and update them.</p>
+      <p class="muted">Your log, photos and recipes are saved as files in your private GitHub repo, so the review can read and update them.</p>
       ${join ? '' : tokenSteps}
       ${connForm(c, { submitLabel: 'Connect' })}
       <label class="check-row"><input type="checkbox" data-notrack ${join ? 'checked' : ''}><span><b>Just recipes, dinners and groceries</b><small>Turns off food tracking (favorites, log, photos) on this phone. You can change it under More.</small></span></label>
@@ -155,14 +155,14 @@ export async function settingsView() {
   </section>
 
   <section class="card track-only">
-    <h2>${icon('sparkles', 20)} Claude review</h2>
-    <p>Claude estimates everything marked pending, writes a note on each entry and a daily summary, and saves it back. It only runs when you ask.</p>
-    ${askClaudeButton({ pending: await store.pendingCount() })}
-    <p class="muted small">Takes 2–4 minutes on GitHub; the app updates itself when it's done. You can also open Claude on your computer and say “check my food log”.</p>
+    <h2>${icon('sparkles', 20)} Review</h2>
+    <p>The review estimates everything marked pending, writes a note on each entry and a daily summary, and saves it back. It only runs when you ask.</p>
+    ${reviewButton({ pending: await store.pendingCount() })}
+    <p class="muted small">Takes 2–4 minutes on GitHub; the app updates itself when it's done. Tap it any time: if changes are still uploading, it waits and starts on its own.</p>
     <details class="mini-details"><summary>First-time setup</summary>
       <ol class="howto">
         <li>Your GitHub token needs <b>Actions: Read and write</b> as well as Contents. Edit it at <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">GitHub → Fine-grained tokens ${icon('external', 13)}</a>; the token itself stays the same.</li>
-        <li>Your data repo needs the <b>CLAUDE_CODE_OAUTH_TOKEN</b> secret, made with <code>claude setup-token</code> on your computer.</li>
+        <li>Your data repo needs its review token secret (see the data repo's README).</li>
       </ol>
     </details>
   </section>
@@ -222,7 +222,7 @@ export async function settingsView() {
         sync: async () => { await store.sync(); toast(store.error ? esc(store.error.message) : 'Up to date', { kind: store.error ? 'warn' : '' }); },
         paprika: () => pickPaprika(),
         share: () => shareSheet(),
-        askClaude: () => askClaude(),
+        review: () => requestReview(),
         update: () => checkForUpdate(),
         copyBm: async () => {
           try { await navigator.clipboard.writeText(bm); toast('Copied. Now paste it as the bookmark’s URL.'); }

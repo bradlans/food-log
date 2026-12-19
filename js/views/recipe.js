@@ -1,5 +1,5 @@
 import { store } from '../store.js';
-import { icon, bind, hydratePhotos, emptyState, hearts, toast, go, sheet } from '../ui.js';
+import { icon, bind, hydratePhotos, photoImg, emptyState, hearts, toast, go, sheet } from '../ui.js';
 import { esc, hostOf, fmtMinutes } from '../util.js';
 import { rating, chips } from '../nutrition.js';
 import { scaleLine, isHeader, headerText, formatNum } from '../ingredients.js';
@@ -7,6 +7,7 @@ import { logRecipeSheet, favoriteSheet } from '../actions.js';
 import { recipeThumb } from './recipes.js';
 import { planRecipeSheet, recipeIngredientsToList } from '../plan.js';
 import { prefs } from '../prefs.js';
+import { requestReview, review } from '../review.js';
 
 const state = {}; // per-recipe UI state: {servings, checked:Set, done:Set}
 
@@ -35,6 +36,8 @@ export async function recipeView([id]) {
   const factor = r.servings && s.servings ? s.servings / r.servings : 1;
   const importing = r.import?.status === 'pending';
   const failed = r.import?.status === 'failed';
+  const scanning = r.import?.status === 'scan';
+  const pages = r.import?.pages || [];
   if (importing) store.pollSoon();
   const nut = r.nutrition || { status: 'pending' };
   const per = nut.status === 'analyzed' ? nut.perServing : null;
@@ -56,8 +59,10 @@ export async function recipeView([id]) {
 
   <article class="recipe">
     ${importing ? `<div class="importing-card">${icon('refresh', 20, 'spin')}<div><b>Importing from ${esc(hostOf(r.sourceUrl))}…</b><p>Usually under a minute. You can leave this page.</p></div></div>` : ''}
-    ${failed ? `<div class="importing-card warn">${icon('cloudOff', 20)}<div><b>Couldn’t import automatically</b><p>${esc(r.import.error || '')} ${r.import.partial ? 'Tap Edit to fill it in.' : 'Open the recipe in Chrome and tap your <b>Save to Food Log</b> bookmark, or Claude will import it at your next food-log check, or tap Edit.'}</p></div></div>` : ''}
-    <h1>${esc(r.title || (importing ? 'Fetching recipe…' : 'Untitled recipe'))}</h1>
+    ${scanning ? `<div class="importing-card">${icon('hourglass', 20)}<div><b>Reading your recipe photo…</b><p>${['waiting', 'starting', 'queued', 'running'].includes(review.state) ? 'The review is on it. Usually a few minutes; you can leave this page.' : 'It’s read at the next review.'}</p>${['waiting', 'starting', 'queued', 'running'].includes(review.state) ? '' : `<button class="btn soft sm" data-act="readNow">${icon('sparkles', 16)} Review now</button>`}</div></div>` : ''}
+    ${failed && r.import?.via === 'photo' ? `<div class="importing-card warn">${icon('cloudOff', 20)}<div><b>Couldn’t read the photo</b><p>${esc(r.import.error || '')} Tap Edit to fill it in, or delete it and try a clearer photo.</p></div></div>` : ''}
+    ${failed && r.import?.via !== 'photo' ? `<div class="importing-card warn">${icon('cloudOff', 20)}<div><b>Couldn’t import automatically</b><p>${esc(r.import.error || '')} ${r.import.partial ? 'Tap Edit to fill it in.' : 'Open the recipe in Chrome and tap your <b>Save to Food Log</b> bookmark, or tap <b>Review</b> to have it read, or tap Edit.'}</p></div></div>` : ''}
+    <h1>${esc(r.title || (importing ? 'Fetching recipe…' : scanning ? 'Recipe from a photo' : 'Untitled recipe'))}</h1>
     ${r.sourceUrl ? `<a class="source" href="${esc(r.sourceUrl)}" target="_blank" rel="noopener">${icon('external', 14)} ${esc(r.sourceName || hostOf(r.sourceUrl))}</a>` : ''}
     ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ''}
 
@@ -75,9 +80,9 @@ export async function recipeView([id]) {
         ${nut.note ? `<p class="claude-line">${icon('sparkles', 14)} ${esc(nut.note)}</p>` : ''}
         ${nut.swaps?.length ? `<div class="swaps"><b>Easy swaps</b><ul>${nut.swaps.map((x) => `<li>${icon('leaf', 15)}<span>${esc(x)}</span></li>`).join('')}</ul></div>` : ''}`
       : nut.status === 'pending' ? `<div class="heart-top"><div><small>Cholesterol-friendly</small><b class="pending-text">${icon('hourglass', 15)} Nutrition pending</b></div></div>
-        <p class="muted small">Claude analyzes it at your next “check my food log”.</p>`
+        <p class="muted small">Analyzed at the next review.</p>`
       : `<div class="heart-top"><div><small>Cholesterol-friendly</small><b class="pending-text">Not analyzed</b></div>
-        <button class="btn soft sm" data-act="analyze">${icon('sparkles', 16)} Ask Claude</button></div>`}
+        <button class="btn soft sm" data-act="analyze">${icon('sparkles', 16)} Analyze</button></div>`}
     </section>
 
     <div class="action-row">
@@ -110,6 +115,8 @@ export async function recipeView([id]) {
     </section>` : ''}
 
     ${r.notes ? `<section><div class="section-head"><h2>Notes</h2></div><p class="notes">${esc(r.notes).replace(/\n/g, '<br>')}</p></section>` : ''}
+    ${pages.length ? `<details class="scan-original" ${scanning ? 'open' : ''}><summary>${icon('image', 16)} Original ${pages.length > 1 ? `photos (${pages.length})` : 'photo'}</summary>
+      <div class="scan-pages big">${pages.map((p, i) => photoImg(p, '', `Page ${i + 1}`)).join('')}</div></details>` : ''}
     ${r.tags?.length ? `<div class="tags">${r.tags.map((t) => `<span class="tag">${icon('tag', 13)} ${esc(t)}</span>`).join('')}</div>` : ''}
   </article>`;
 
@@ -122,10 +129,11 @@ export async function recipeView([id]) {
         star: async () => { await store.enqueue('recipe.update', { id: r.id, patch: { favorite: !r.favorite } }); },
         log: () => logRecipeSheet(r),
         fav: () => {
-          if (!per) { toast('Favorites need nutrition. It’ll be ready after Claude analyzes this recipe.', { kind: 'warn' }); return; }
+          if (!per) { toast('Favorites need nutrition. It’ll be ready after this recipe is analyzed.', { kind: 'warn' }); return; }
           favoriteSheet(null, { fromRecipe: r });
         },
-        analyze: async () => { await store.enqueue('recipe.update', { id: r.id, patch: { nutrition: { status: 'pending' } } }); toast('Queued for Claude'); },
+        readNow: () => requestReview(),
+        analyze: async () => { await store.enqueue('recipe.update', { id: r.id, patch: { nutrition: { status: 'pending' } } }); requestReview(); },
         less: () => { s.servings = Math.max(0.5, (s.servings || 1) - (s.servings <= 2 ? 0.5 : 1)); window.rerender(); },
         more: () => { s.servings = (s.servings || 1) + (s.servings < 2 ? 0.5 : 1); window.rerender(); },
         reset: () => { s.servings = r.servings; window.rerender(); },
