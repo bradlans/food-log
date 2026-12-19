@@ -12,7 +12,7 @@ import { review } from '../review.js';
 const state = {}; // per-recipe UI state: {servings, checked:Set, done:Set}
 
 function st(r) {
-  if (!state[r.id]) state[r.id] = { servings: r.servings || null, checked: new Set(), done: new Set(), sugOff: new Set() };
+  if (!state[r.id]) state[r.id] = { servings: r.servings || null, checked: new Set(), done: new Set(), sugOff: new Set(), sugComment: false, sugText: {}, sugNote: '' };
   return state[r.id];
 }
 
@@ -43,7 +43,23 @@ export function applyChanges(r, changes) {
 
 function suggestionCard(r, s, per) {
   const sg = r.suggestion;
+  if (sg?.status === 'revise') {
+    const fb = sg.feedback || {};
+    const notes = (fb.changes || []).filter((c) => c.text || c.unwanted).map((c) => {
+      const ch = sg.changes[c.i];
+      const what = ch ? esc(ch.to || ch.from || '') : '';
+      return `<li><b>${what}</b>: ${c.unwanted && !c.text ? 'don’t want this' : esc(c.text)}</li>`;
+    });
+    return `
+    <section class="card suggest-card">
+      <div class="section-head"><h2>${icon('leaf', 18)} Suggested changes</h2></div>
+      <p class="small">${icon('hourglass', 14)} Updating the suggestions with your comments. Usually a few minutes.</p>
+      ${fb.note || notes.length ? `<ul class="sug-comments">${fb.note ? `<li>${esc(fb.note)}</li>` : ''}${notes.join('')}</ul>` : ''}
+    </section>`;
+  }
+  if (sg?.status === 'none' && sg.reply) return `<p class="muted small sug-reply">${icon('leaf', 14)} ${esc(sg.reply)}</p>`;
   if (sg?.status !== 'open' || !sg.changes?.length) return '';
+  if (s.sugComment) return commentCard(r, s);
   const after = sg.perServing;
   const line = (ch, i) => {
     const what = ch.from && ch.to ? `<s>${esc(ch.from)}</s> ${icon('right', 14)} <b>${esc(ch.to)}</b>`
@@ -55,11 +71,35 @@ function suggestionCard(r, s, per) {
   return `
     <section class="card suggest-card">
       <div class="section-head"><h2>${icon('leaf', 18)} Suggested changes</h2></div>
+      ${sg.reply ? `<p class="small sug-reply">${icon('check', 14)} ${esc(sg.reply)}</p>` : ''}
       ${after && per ? `<p class="small">Per serving: sat fat <b>${per.satFat} → ${after.satFat} g</b>, fiber <b>${per.fiber} → ${after.fiber} g</b>${sg.note ? `. ${esc(sg.note)}` : ''}</p>` : sg.note ? `<p class="small">${esc(sg.note)}</p>` : ''}
       <ul class="sug-list">${sg.changes.map(line).join('')}</ul>
-      <div class="row gap">
-        <button class="btn primary grow" data-act="sugApply">${icon('check', 18)} <span data-sugcount>${sugLabel(sg, s)}</span></button>
+      <button class="btn primary block" data-act="sugApply">${icon('check', 18)} <span data-sugcount>${sugLabel(sg, s)}</span></button>
+      <div class="row gap sug-more">
+        <button class="btn soft grow" data-act="sugComment">${icon('pencil', 16)} Comment first</button>
         <button class="btn ghost" data-act="sugDismiss">Dismiss</button>
+      </div>
+    </section>`;
+}
+
+/** Comment mode: a note under each change and one overall; sent back to be revised. */
+function commentCard(r, s) {
+  const sg = r.suggestion;
+  const row = (ch, i) => {
+    const what = ch.from && ch.to ? `<s>${esc(ch.from)}</s> ${icon('right', 14)} <b>${esc(ch.to)}</b>`
+      : ch.from ? `Remove <s>${esc(ch.from)}</s>` : `Add <b>${esc(ch.to)}</b>`;
+    return `<li class="sug-c ${s.sugOff.has(i) ? 'off' : ''}"><div>${what}${s.sugOff.has(i) ? ' <small class="muted">(unticked: you don’t want it)</small>' : ''}</div>
+      <input data-sugtext="${i}" value="${esc(s.sugText[i] || '')}" placeholder="Comment on this one (optional)" autocomplete="off"></li>`;
+  };
+  return `
+    <section class="card suggest-card">
+      <div class="section-head"><h2>${icon('leaf', 18)} Comment on the changes</h2></div>
+      <p class="muted small">Say what should or shouldn’t change. The suggestions are updated with your comments, then you can apply them.</p>
+      <ul class="sug-list">${sg.changes.map(row).join('')}</ul>
+      <label class="field"><span>Anything else?</span><textarea data-sugnote rows="2" placeholder="e.g. keep it cheesy, no beans, we don’t like mushrooms">${esc(s.sugNote || '')}</textarea></label>
+      <div class="row gap">
+        <button class="btn primary grow" data-act="sugSend">${icon('check', 18)} Send comments</button>
+        <button class="btn ghost" data-act="sugCancel">Cancel</button>
       </div>
     </section>`;
 }
@@ -169,6 +209,8 @@ export async function recipeView([id]) {
     tab: 'recipes',
     mount(el) {
       hydratePhotos(el);
+      el.querySelectorAll('[data-sugtext]').forEach((inp) => inp.addEventListener('input', () => { s.sugText[inp.dataset.sugtext] = inp.value; }));
+      el.querySelector('[data-sugnote]')?.addEventListener('input', (e) => { s.sugNote = e.target.value; });
       bind(el, {
         star: async () => { await store.enqueue('recipe.update', { id: r.id, patch: { favorite: !r.favorite } }); },
         log: () => logRecipeSheet(r),
@@ -205,6 +247,20 @@ export async function recipeView([id]) {
             duration: 8000,
             actions: [{ label: 'Undo', onClick: () => store.enqueue('recipe.update', { id: r.id, patch: { ...before, updatedAt: localIso() } }) }],
           });
+        },
+        sugComment: () => { s.sugComment = true; window.rerender(); },
+        sugCancel: () => { s.sugComment = false; window.rerender(); },
+        sugSend: async () => {
+          const sg = r.suggestion;
+          const changes = sg.changes.map((_, i) => ({ i, text: (s.sugText[i] || '').trim() || undefined, unwanted: s.sugOff.has(i) || undefined }))
+            .filter((c) => c.text || c.unwanted);
+          const note = (s.sugNote || '').trim();
+          if (!note && !changes.length) { toast('Type a comment or untick a change first.'); return; }
+          const feedback = { note: note || undefined, changes, at: localIso() };
+          Object.assign(s, { sugComment: false, sugText: {}, sugNote: '' });
+          s.sugOff.clear();
+          await store.enqueue('recipe.update', { id: r.id, patch: { suggestion: { ...sg, status: 'revise', feedback } } });
+          toast('Sent. The suggestions update in a few minutes.');
         },
         sugDismiss: async () => {
           const sg = r.suggestion;

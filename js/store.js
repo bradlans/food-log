@@ -413,6 +413,7 @@ class Store extends EventTarget {
     let recipes = 0;
     for (const r of await this.recipes()) {
       const st = r.import?.status;
+      if (r.suggestion?.status === 'revise') { keys.push(`v:${r.id}:${r.suggestion.feedback?.at || ''}`); recipes++; }
       if (st === 'scan') { keys.push('s:' + r.id); recipes++; }
       else if (r.nutrition?.status === 'pending' && st !== 'pending' && st !== 'failed') { keys.push('r:' + r.id); recipes++; }
     }
