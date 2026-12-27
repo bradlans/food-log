@@ -132,6 +132,22 @@ export const OPS = {
     deletes: (a) => (a.image ? [a.image] : []),
     label: 'recipe delete',
   },
+  // Changes made on the other side of a shared recipe box (see shareRecipes.js).
+  'recipe.mirror': {
+    paths: (a) => [...a.put.map((r) => r.id), ...a.patch.map((r) => r.id), ...a.remove].map(recipePath),
+    apply(D, a) {
+      for (const r of a.put) D[recipePath(r.id)] = r;
+      for (const { id, set, unset } of a.patch) {
+        const p = recipePath(id);
+        if (!D[p]) continue;
+        D[p] = { ...D[p], ...set };
+        for (const k of unset) delete D[p][k];
+      }
+      for (const id of a.remove) D[recipePath(id)] = null;
+    },
+    deletes: (a) => a.removePhotos || [],
+    label: 'shared recipes',
+  },
   'config.update': {
     paths: () => [CONFIG_PATH],
     apply(D, a) { D[CONFIG_PATH] = { ...(D[CONFIG_PATH] || {}), ...a.patch }; },
@@ -424,6 +440,7 @@ class Store extends EventTarget {
       if (op.kind === 'recipe.put') ids.add(op.args.recipe.id);
       if (op.kind === 'recipe.bulk') op.args.recipes.forEach((r) => ids.add(r.id));
       if (op.kind === 'recipe.delete') ids.delete(op.args.id);
+      if (op.kind === 'recipe.mirror') { op.args.put.forEach((r) => ids.add(r.id)); op.args.remove.forEach((id) => ids.delete(id)); }
     }
     return [...ids];
   }

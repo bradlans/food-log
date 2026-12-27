@@ -48,8 +48,9 @@ Until it's shared, the list is `household.json` in your own data repo. **Share l
 
 1. Add `food-log-shared` to your phone's token (GitHub → Fine-grained tokens → the Food Log key → Edit → Repository access). The token stays the same.
 2. Groceries → share icon → your name → **Share live**, then **Send the invite**.
-3. Make the other person a key from your GitHub account: fine-grained token, **Only select repositories → food-log-shared**, **Contents: Read and write**. Send it privately.
-4. They open the invite link, paste the key (the repo is filled in), keep **Just recipes, dinners and groceries** ticked, and tap Join. Their own recipes are saved in the shared repo.
+3. Make the other person a key from your GitHub account: fine-grained token, **Only select repositories → food-log-shared**, **Contents: Read and write**. Send it privately. This key can't open your food log.
+4. They open the invite link, paste the key (the repo is filled in), keep **Just recipes, dinners and groceries** ticked, and tap Join. Recipes they add are saved in the shared repo.
+5. To have the same recipe box, turn on **Share recipes too** in the same sheet (on your phone). Your phone then keeps the `recipes/` folders of both repos in step while the app is open: new recipes, edits, photos and deletes go both ways. Meals, favorites and goals are never copied.
 
 Each item, usual item and dinner remembers when it last changed; syncing merges both phones' copies item by item (newest change wins, deletes stick). The list refreshes every 15 s while Groceries or Dinners is open.
 
@@ -68,6 +69,7 @@ js/mock.js        demo mode (fake repo in the browser)
 js/actions.js     logging, favorites, recipes, Paprika import, bookmark clips
 js/clip.js        the Save to Food Log bookmark (code + decoding)
 js/household.js   grocery list / usual items / dinner plan: one JSON file, merged on sync, shareable
+js/shareRecipes.js  two-way recipe sync between your data repo and the shared one
 js/plan.js        grocery and dinner sheets (ingredients to list, plan a dinner, share, join)
 js/prefs.js       per-phone preferences (food tracking on/off)
 js/review.js      automatic review: start/queue the review Action, follow it, status line

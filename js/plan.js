@@ -1,5 +1,6 @@
 // Grocery list and dinner plan actions shared by several screens.
 
+import { sharedRepo, recipesShared, setRecipesShared } from './shareRecipes.js';
 import { store } from './store.js';
 import { sheet, toast, icon, photoImg, hydratePhotos, sheetSettled, go, confirmDialog } from './ui.js';
 import { esc, guessEmoji, ymd, addDays, parseYmd, uid } from './util.js';
@@ -301,7 +302,7 @@ export function usualsSheet() {
 
 const SHARED_REPO = 'food-log-shared';
 
-export function shareSheet() {
+export async function shareSheet() {
   const c = getConn();
   if (!c || c.mode === 'demo') { toast('Sharing needs your GitHub data repo (not demo mode).', { kind: 'warn' }); return; }
   household.ensure();
@@ -309,6 +310,7 @@ export function shareSheet() {
   const p = pointer();
   const members = Object.keys(household.doc.members).sort();
   const link = shared ? household.inviteLink() : '';
+  const recipesOn = await recipesShared();
   const s = sheet(shared ? `
     <h2>${icon('users', 22)} Shared list</h2>
     <p class="muted">Groceries, usual items and the dinner plan are shared live with everyone who joins. Changes show up within about 15 seconds.</p>
@@ -317,11 +319,13 @@ export function shareSheet() {
     <div class="field-label">Invite link</div>
     <div class="row gap"><input class="link-box" readonly value="${esc(link)}"><button class="btn soft" data-copy>${icon('clipboard', 18)}</button></div>
     ${navigator.share ? `<button class="btn primary block" data-send>${icon('share', 18)} Send the invite</button>` : ''}
+    ${sharedRepo() ? `<label class="switch-row"><span class="sw-ic">${icon('book', 20)}</span><span><b>Share recipes too</b><small>Everyone on this list can see, add, change and delete recipes. Your food log stays private.</small></span>
+      <input type="checkbox" class="switch" data-recipes ${recipesOn ? 'checked' : ''} aria-label="Share recipes too"></label>` : ''}
     <details class="mini-details"><summary>How the other person connects</summary>
       <ol class="howto">
         <li>They need a GitHub key that can open <b>${esc(p.owner)}/${esc(p.repo)}</b>. Make one for them from your GitHub account: <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">New fine-grained token ${icon('external', 13)}</a>, named for them, <b>Only select repositories → ${esc(p.repo)}</b>, <b>Contents: Read and write</b>. It can’t see your food log.</li>
         <li>Send them the key privately, and the invite link.</li>
-        <li>They open the link on their phone, paste the key, and pick “Just recipes, dinners and groceries”. Their own recipes are kept in the shared repo too.</li>
+        <li>They open the link on their phone, paste the key, and pick “Just recipes, dinners and groceries”. Recipes they add are kept in the shared repo; with <b>Share recipes too</b> on, you both have the same recipe box.</li>
       </ol>
     </details>
     <button class="btn danger-ghost block" data-leave>${icon('x', 18)} Stop sharing on this phone</button>`
@@ -340,6 +344,11 @@ export function shareSheet() {
   });
   s.el.querySelector('[data-send]')?.addEventListener('click', () => {
     navigator.share({ title: 'Our grocery list', text: 'Join our shared grocery list and dinner plan in Food Log:', url: link }).catch(() => {});
+  });
+  s.el.querySelector('[data-recipes]')?.addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    await setRecipesShared(on);
+    toast(on ? 'Recipes are shared. They show up on the other phone in a minute or so.' : 'Recipes stopped syncing. Copies already shared stay there.', { duration: 6000 });
   });
   s.el.querySelector('[data-leave]')?.addEventListener('click', async () => {
     if (!(await confirmDialog({ title: 'Stop sharing on this phone?', message: 'You keep a private copy of the list as it is now. The others keep the shared list.', confirm: 'Stop sharing' }))) return;

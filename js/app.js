@@ -7,6 +7,7 @@ import { startAutoReview } from './review.js';
 import { addRecipeFromUrl, receiveClip } from './actions.js';
 import { prefs, applyPrefs } from './prefs.js';
 import { household } from './household.js';
+import { startRecipeSharing } from './shareRecipes.js';
 import { joinSheet } from './plan.js';
 import { homeView } from './views/home.js';
 import { logView } from './views/log.js';
@@ -237,6 +238,7 @@ async function boot() {
   if (c) await connect(c);
   if (prefs.tracking) startAutoReview();
   household.adoptFromConfig();
+  startRecipeSharing();
   await render();
   await handleShare();
   registerServiceWorker();
