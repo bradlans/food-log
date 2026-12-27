@@ -2,6 +2,7 @@
 // Same interface as GitHubApi, so the whole app can be tried without a token.
 
 import { idb } from './db.js';
+import { gitBlobSha } from './gh.js';
 import { SEED_FAVORITES, SEED_CONFIG } from './seed.js';
 
 const STATE_KEY = 'mock:state';
@@ -31,7 +32,7 @@ export class MockApi {
   }
 
   async putBlob(blob) {
-    const sha = rand();
+    const sha = blob.type === 'text/plain' ? await gitBlobSha(await blob.text()) : rand(); // like the real repo
     await idb.put('kv', blob, 'mock:blob:' + sha);
     return sha;
   }

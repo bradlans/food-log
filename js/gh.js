@@ -3,6 +3,17 @@
 
 const API = 'https://api.github.com';
 
+/** The sha git gives a text file, so a saved file can be recognized without downloading it again. */
+export async function gitBlobSha(text) {
+  const enc = new TextEncoder();
+  const body = enc.encode(text);
+  const head = enc.encode(`blob ${body.length}\0`);
+  const all = new Uint8Array(head.length + body.length);
+  all.set(head);
+  all.set(body, head.length);
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1', all)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export async function blobToBase64(blob) {
   const buf = new Uint8Array(await blob.arrayBuffer());
   let s = '';

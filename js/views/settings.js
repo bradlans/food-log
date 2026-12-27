@@ -7,6 +7,7 @@ import { GitHubApi } from '../gh.js';
 import { bookmarkletCode } from '../clip.js';
 import { reviewStatus } from '../review.js';
 import { prefs } from '../prefs.js';
+import { goalsSheet, goalsSummary } from '../goals.js';
 import { shareSheet } from '../plan.js';
 import { isShared } from '../household.js';
 
@@ -69,7 +70,7 @@ export async function setupView() {
     <div class="setup-hero">
       <div class="logo-mark">${icon('leaf', 34)}</div>
       <h1>Food Log</h1>
-      <p>Snap meals in seconds. The nutrition is worked out later, focused on <b>saturated fat</b> and <b>fiber</b>.</p>
+      <p>Snap meals in seconds. The nutrition is worked out later, focused on the numbers <b>you</b> care about.</p>
     </div>
     <section class="card">
       <h2>Connect your data repo</h2>
@@ -139,19 +140,9 @@ export async function settingsView() {
   </section>
 
   <section class="card track-only">
-    <h2>${icon('heart', 20)} Daily goals</h2>
-    <form class="stack" data-goals>
-      <div class="row gap">
-        <label class="field grow"><span>Sat fat max (g)</span><input name="satFatMax" type="number" inputmode="decimal" step="any" value="${goals.satFatMax}"></label>
-        <label class="field grow"><span>Fiber min (g)</span><input name="fiberMin" type="number" inputmode="decimal" step="any" value="${goals.fiberMin}"></label>
-      </div>
-      <div class="row gap">
-        <label class="field grow"><span>Soluble fiber (g)</span><input name="solubleFiberMin" type="number" inputmode="decimal" step="any" value="${goals.solubleFiberMin ?? ''}"></label>
-        <label class="field grow"><span>Calories</span><input name="kcal" type="number" inputmode="numeric" value="${goals.kcal ?? ''}" placeholder="optional"></label>
-        <label class="field grow"><span>Protein (g)</span><input name="protein" type="number" inputmode="numeric" value="${goals.protein ?? ''}" placeholder="optional"></label>
-      </div>
-      <button class="btn soft" type="submit">${icon('check', 18)} Save goals</button>
-    </form>
+    <h2>${icon('heart', 20)} Goals</h2>
+    <p class="goals-now">Optimizing for <b>${goalsSummary(goals)}</b></p>
+    <button class="btn soft block" data-act="goals">${icon('sliders', 18)} Change goals</button>
   </section>
 
   <section class="card track-only">
@@ -211,14 +202,8 @@ export async function settingsView() {
         window.rerender();
         toast(e.target.checked ? 'Food tracking is on' : 'Food tracking is off. Just recipes, dinners and groceries.');
       });
-      el.querySelector('[data-goals]').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const f = e.target;
-        const v = (x) => (f[x].value === '' ? null : Number(f[x].value));
-        await store.enqueue('config.update', { patch: { goals: { satFatMax: v('satFatMax') ?? 15, fiberMin: v('fiberMin') ?? 30, solubleFiberMin: v('solubleFiberMin'), kcal: v('kcal'), protein: v('protein') } } });
-        toast('Goals saved');
-      });
       bind(el, {
+        goals: () => goalsSheet(),
         sync: async () => { await store.sync(); toast(store.error ? esc(store.error.message) : 'Up to date', { kind: store.error ? 'warn' : '' }); },
         paprika: () => pickPaprika(),
         share: () => shareSheet(),

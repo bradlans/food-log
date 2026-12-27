@@ -7,19 +7,35 @@
 // What the UI sees = repo snapshot + outbox changes applied on top.
 // Flushing the outbox reads the latest files, applies the changes and makes
 // ONE commit, retrying if someone else (Claude, the importer) pushed first.
+// The moment that commit lands, the snapshot moves to it in the same step that
+// empties the outbox, so a change is never in neither place (it used to blink
+// out of the log until the next download finished).
 
 import { idb } from './db.js';
-import { dayPath, recipePath, FAV_PATH, CONFIG_PATH, clone, ymd, addDays } from './util.js';
-import { DEFAULT_GOALS } from './nutrition.js';
+import { gitBlobSha } from './gh.js';
+import { dayPath, recipePath, FAV_PATH, CONFIG_PATH, FOODS_PATH, clone, ymd, addDays } from './util.js';
+import { DEFAULT_GOALS, setFocus } from './nutrition.js';
 
 const newDay = (date) => ({ date, summary: null, entries: [] });
 const sortEntries = (d) => d.entries.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
 const uniq = (a) => [...new Set(a)];
 
+// An entry change can carry `remember`: the food's nutrition to keep in
+// foods.json, so typing the same food again needs no review.
+const foodPaths = (a) => (a.remember ? [FOODS_PATH] : []);
+function rememberFood(D, a) {
+  if (!a.remember) return;
+  D[FOODS_PATH] ??= { foods: {} };
+  const old = D[FOODS_PATH].foods[a.remember.key];
+  if (a.remember.food.by === 'recipe' && old && old.by !== 'recipe') return; // recipes have no sugar: keep the fuller numbers
+  D[FOODS_PATH].foods[a.remember.key] = a.remember.food;
+}
+
 export const OPS = {
   'entry.add': {
-    paths: (a) => [dayPath(a.date)],
+    paths: (a) => [dayPath(a.date), ...foodPaths(a)],
     apply(D, a) {
+      rememberFood(D, a);
       const p = dayPath(a.date);
       D[p] ??= newDay(a.date);
       if (!D[p].entries.some((e) => e.id === a.entry.id)) D[p].entries.push(a.entry);
@@ -28,8 +44,9 @@ export const OPS = {
     label: 'log entry',
   },
   'entry.update': {
-    paths: (a) => uniq([dayPath(a.date), dayPath(a.newDate || a.date)]),
+    paths: (a) => [...uniq([dayPath(a.date), dayPath(a.newDate || a.date)]), ...foodPaths(a)],
     apply(D, a) {
+      rememberFood(D, a);
       const d = D[dayPath(a.date)];
       const i = d ? d.entries.findIndex((e) => e.id === a.id) : -1;
       if (i < 0) return;
@@ -142,6 +159,7 @@ class Store extends EventTarget {
     this.lastSync = null;
     this.textCache = new Map();
     this.photoUrls = new Map();
+    this.past = new Set(); // commits we've already moved on from (GitHub can briefly answer with one)
     this.flushing = false;
     this.pollTimer = null;
     this.pollCount = 0;
@@ -150,6 +168,7 @@ class Store extends EventTarget {
   async init(api) {
     this.api = api;
     this.textCache.clear();
+    this.past.clear();
     const saved = await idb.get('kv', 'tree:' + api.key);
     if (saved) Object.assign(this, { tree: saved.tree, head: saved.head, lastSync: saved.at });
     else Object.assign(this, { tree: {}, head: null, lastSync: null });
@@ -180,15 +199,16 @@ class Store extends EventTarget {
       this.setStatus('syncing');
       const head = await this.api.getHead();
       let changed = false;
-      if (!this.head || head.commitSha !== this.head.commitSha) {
-        this.tree = await this.api.getTree(head.treeSha);
-        this.head = head;
-        changed = true;
+      if (this.isNew(head)) {
+        const tree = await this.api.getTree(head.treeSha);
+        // A save may have finished while that downloaded: never step back to before it.
+        if (this.isNew(head)) { this.moveTo(head, tree); changed = true; }
       }
       this.lastSync = Date.now();
-      await idb.put('kv', { tree: this.tree, head: this.head, at: this.lastSync }, 'tree:' + this.api.key);
+      await this.saveSnapshot();
       this.error = null;
-      this.setStatus('ok');
+      if (!this.flushing) this.setStatus('ok');
+      if (changed) this.rawText(FOODS_PATH).catch(() => {}); // keep saved foods ready, also offline
       if (changed) this.emit();
       else this.dispatchEvent(new Event('status'));
       return changed;
@@ -198,6 +218,16 @@ class Store extends EventTarget {
       return false;
     }
   }
+
+  isNew(head) { return !this.head || (head.commitSha !== this.head.commitSha && !this.past.has(head.commitSha)); }
+
+  moveTo(head, tree) {
+    if (this.head && this.head.commitSha !== head.commitSha) this.past.add(this.head.commitSha);
+    this.head = head;
+    this.tree = tree;
+  }
+
+  saveSnapshot() { return idb.put('kv', { tree: this.tree, head: this.head, at: this.lastSync }, 'tree:' + this.api.key); }
 
   async rawText(path, tree = this.tree) {
     const sha = tree[path];
@@ -260,11 +290,16 @@ class Store extends EventTarget {
     this.setStatus('syncing');
     try {
       const ops = [...this.outbox];
-      await this.commitOps(ops);
-      for (const op of ops) await idb.del('outbox', op.seq);
+      const saved = await this.commitOps(ops);
+      // One step, no waiting in between: the snapshot gains the changes as the outbox drops them.
+      if (saved.base.commitSha !== saved.head.commitSha) this.past.add(saved.base.commitSha);
+      this.moveTo(saved.head, saved.tree);
       this.outbox = this.outbox.filter((o) => !ops.includes(o));
+      this.lastSync = Date.now();
       this.error = null;
-      await this.pull();
+      await this.saveSnapshot();
+      for (const op of ops) await idb.del('outbox', op.seq);
+      this.setStatus('ok');
     } catch (e) {
       console.warn('Sync failed', e);
       this.error = e;
@@ -276,11 +311,15 @@ class Store extends EventTarget {
     }
   }
 
+  /** Commit the changes. Returns the commit it built on (base), the new head and its tree. */
   async commitOps(ops) {
     const blobShas = {};
     for (let attempt = 0; attempt < 6; attempt++) {
-      const head = await this.api.getHead();
-      const tree = this.head && head.commitSha === this.head.commitSha ? this.tree : await this.api.getTree(head.treeSha);
+      // If GitHub answers with a commit we've already moved on from, build on the newer one we have.
+      let head = await this.api.getHead();
+      let tree;
+      if (this.isNew(head)) tree = await this.api.getTree(head.treeSha);
+      else ({ head, tree } = this);
       const paths = uniq(ops.flatMap(opPaths));
       const D = {};
       const before = {};
@@ -312,18 +351,33 @@ class Store extends EventTarget {
         entries.push({ path: p, mode: '100644', type: 'blob', sha: blobShas[p] });
       }
       for (const p of deletes) if (tree[p] && !photoPaths.includes(p)) entries.push({ path: p, mode: '100644', type: 'blob', sha: null });
-      if (!entries.length) return;
+      if (!entries.length) return { base: head, head, tree };
       const treeSha = await this.api.createTree(head.treeSha, entries);
       const commit = await this.api.createCommit(commitMessage(ops), treeSha, head.commitSha);
       try {
         await this.api.updateRef(commit);
-        return;
+        return { base: head, head: { commitSha: commit, treeSha }, tree: await this.treeAfter(tree, entries) };
       } catch (e) {
         if (e.status === 422 || e.status === 409) { await new Promise((r) => setTimeout(r, 400 * (attempt + 1))); continue; }
         throw e;
       }
     }
     throw new Error('Could not save after several tries. Will retry.');
+  }
+
+  /** The file list after a commit, with the new texts cached, worked out here instead of downloaded. */
+  async treeAfter(tree, entries) {
+    const next = { ...tree };
+    for (const e of entries) {
+      if (e.content != null) {
+        const sha = await gitBlobSha(e.content);
+        this.textCache.set(sha, e.content);
+        await idb.put('blobs', e.content, sha);
+        next[e.path] = sha;
+      } else if (e.sha === null) delete next[e.path];
+      else next[e.path] = e.sha;
+    }
+    return next;
   }
 
   // ---------- photos ----------
@@ -351,7 +405,14 @@ class Store extends EventTarget {
 
   async favorites() { return (await this.doc(FAV_PATH))?.favorites || []; }
 
-  async goals() { return { ...DEFAULT_GOALS, ...((await this.doc(CONFIG_PATH))?.goals || {}) }; }
+  async goals() {
+    const g = { ...DEFAULT_GOALS, ...((await this.doc(CONFIG_PATH))?.goals || {}) };
+    g.focus = setFocus(g.focus);
+    return g;
+  }
+
+  /** Every food with saved nutrition: { key: { name, emoji, nutrition, note, at, by, from } }. */
+  async foods() { return (await this.doc(FOODS_PATH))?.foods || {}; }
 
   recipeIds() {
     const ids = new Set();
@@ -399,7 +460,7 @@ class Store extends EventTarget {
 
   /** Everything the review would work on: pending log entries (recent days),
    *  recipes waiting for nutrition, and recipe photos to read. Keys are stable ids. */
-  async pendingItems(days = 21) {
+  async pendingItems(days = 120) {
     const today = ymd();
     const paths = [];
     for (let i = 0; i < days; i++) {
@@ -409,7 +470,7 @@ class Store extends EventTarget {
     const D = await this.docs(paths);
     const keys = [];
     let entries = 0;
-    for (const p of paths) for (const e of D[p]?.entries || []) if (e.status === 'pending') { keys.push('e:' + e.id); entries++; }
+    for (const p of paths) for (const e of D[p]?.entries || []) if (e.status === 'pending') { keys.push(`e:${e.id}${e.redoAt ? ':' + e.redoAt : ''}`); entries++; }
     let recipes = 0;
     for (const r of await this.recipes()) {
       const st = r.import?.status;
@@ -442,6 +503,7 @@ class Store extends EventTarget {
     for (const k of ['tree:' + this.api?.key]) await idb.del('kv', k);
     this.textCache.clear();
     this.photoUrls.clear();
+    this.past.clear();
     this.tree = {};
     this.head = null;
   }

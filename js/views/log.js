@@ -1,9 +1,10 @@
 import { store } from '../store.js';
 import { icon, bind, ring, syncPill, photoImg, hydratePhotos, emptyState, go } from '../ui.js';
 import { esc, ymd, addDays, fmtDay, fmtDayLong, fmtTime, MEAL_LABEL } from '../util.js';
-import { sum, fmt, chips } from '../nutrition.js';
+import { NUTRIENTS, sum, fmt, chips, focused, lacking, totalText } from '../nutrition.js';
+import { goalsSheet } from '../goals.js';
 import { reviewStatus } from '../review.js';
-import { entrySheet, textSheet, openCamera, pickRecipeSheet } from '../actions.js';
+import { entrySheet, textSheet, openCamera, openGallery, pickRecipeSheet, pickFavoriteSheet } from '../actions.js';
 
 export async function logView([date]) {
   date ||= ymd();
@@ -12,6 +13,9 @@ export async function logView([date]) {
   const pending = day.entries.length - analyzed.length;
   const t = sum(analyzed.map((e) => e.nutrition));
   const isToday = date === ymd();
+  const focus = focused(goals);
+  const gaps = focus.map((x) => [lacking(analyzed.map((e) => e.nutrition), x.key), x.label.toLowerCase()]).filter(([n]) => n && n < analyzed.length);
+  const rest = NUTRIENTS.filter((x) => !goals.focus.includes(x.key));
 
   const entryCard = (e) => {
     const thumb = e.photo || e.image
@@ -33,6 +37,9 @@ export async function logView([date]) {
     </button>`;
   };
 
+  // The same on every day, so a past day can be filled in or fixed too (tap an entry to edit or delete it).
+  const addRow = `<div class="add-row"><button class="btn soft sm" data-act="text">${icon('type', 16)} Type it</button><button class="btn soft sm" data-act="fav">${icon('star', 16)} Favorite</button><button class="btn soft sm" data-act="camera">${icon(isToday ? 'camera' : 'image', 16)} Photo</button><button class="btn soft sm" data-act="recipe">${icon('book', 16)} Recipe</button></div>`;
+
   const html = `
   <header class="top daynav">
     <button class="icon-btn" data-act="prev" aria-label="Previous day">${icon('left', 24)}</button>
@@ -45,16 +52,15 @@ export async function logView([date]) {
   <div class="sync-row">${syncPill()}${!isToday ? `<button class="link" data-act="today">${icon('calendar', 15)} Today</button>` : ''}</div>
 
   <section class="totals card">
-    <div class="rings">
-      ${ring(t.satFat, goals.satFatMax, { cls: 'sat', label: 'Saturated fat', mode: 'max' })}
-      ${ring(t.fiber, goals.fiberMin, { cls: 'fiber', label: 'Fiber', mode: 'min' })}
+    <div class="rings n${focus.length}">
+      ${focus.map((x) => ring(t[x.key], x.limit, { cls: x.cls, label: x.label, mode: x.mode, unit: x.unit, shown: totalText(analyzed.map((e) => e.nutrition), x.key) })).join('')}
     </div>
-    <div class="mini-stats">
-      <div class="kcal"><b>${fmt(t.kcal, 'kcal')}</b><span>kcal${goals.kcal ? ` / ${goals.kcal}` : ''}</span></div>
-      <div class="sol"><b>${fmt(t.solubleFiber)}<small>g</small></b><span>soluble${goals.solubleFiberMin ? ` / ${goals.solubleFiberMin}` : ''}</span></div>
-      <div class="protein"><b>${fmt(t.protein)}<small>g</small></b><span>protein${goals.protein ? ` / ${goals.protein}` : ''}</span></div>
+    <div class="mini-stats" style="grid-template-columns: repeat(${rest.length}, 1fr)">
+      ${rest.map((x) => `<div class="${x.cls}"><b>${totalText(analyzed.map((e) => e.nutrition), x.key)}${x.unit ? `<small>${x.unit}</small>` : ''}</b><span>${x.short}${goals[x.goal] ? ` / ${goals[x.goal]}` : ''}</span></div>`).join('')}
     </div>
-    ${pending ? `<div class="pending-note">${icon('hourglass', 15)}<span><b>${pending} pending</b> not counted yet.</span></div>` : ''}${reviewStatus({ pending: 0 })}
+    <button class="link goals-link" data-act="goals">${icon('sliders', 15)} Change what you’re optimizing for</button>
+    ${pending ? `<div class="pending-note">${icon('hourglass', 15)}<span><b>${pending} pending</b> not counted yet.</span></div>` : ''}
+    ${gaps.map(([n, name]) => `<p class="hint center">${n} ${n === 1 ? 'entry has' : 'entries have'} no ${name} number, so the total may be low.</p>`).join('')}${reviewStatus({ pending: 0 })}
   </section>
 
   ${day.summary?.text ? `<section class="card summary"><div class="summary-head">${icon('sparkles', 18)}<b>Daily review</b></div><p>${esc(day.summary.text).replace(/\n/g, '<br>')}</p></section>` : ''}
@@ -62,9 +68,8 @@ export async function logView([date]) {
   <section>
     <div class="section-head"><h2>Entries</h2><span class="muted">${day.entries.length || ''}</span></div>
     ${day.entries.length ? `<div class="entries">${day.entries.map(entryCard).join('')}</div>
-      <div class="add-row">${isToday ? `<button class="btn soft sm" data-act="camera">${icon('camera', 16)} Photo</button><button class="btn soft sm" data-act="text">${icon('type', 16)} Type it</button>` : ''}<button class="btn soft sm" data-act="recipe">${icon('book', 16)} ${isToday ? 'Recipe' : 'Log a recipe'}</button></div>`
-      : emptyState('utensils', isToday ? 'Nothing logged yet' : 'Nothing logged this day', isToday ? 'Snap a photo or tap a favorite.' : '',
-        isToday ? `<div class="row gap center"><button class="btn primary" data-act="camera">${icon('camera', 18)} Photo</button><button class="btn soft" data-act="text">${icon('type', 18)} Type it</button><button class="btn soft" data-act="recipe">${icon('book', 18)} Recipe</button></div>` : '')}
+      ${addRow}`
+      : emptyState('utensils', isToday ? 'Nothing logged yet' : 'Nothing logged this day', isToday ? 'Snap a photo or tap a favorite.' : 'Forgot something? Add it here.', addRow)}
   </section>`;
 
   return {
@@ -75,8 +80,10 @@ export async function logView([date]) {
         prev: () => go(`#/log/${addDays(date, -1)}`),
         next: () => go(`#/log/${addDays(date, 1)}`),
         today: () => go(`#/log/${ymd()}`),
-        camera: () => openCamera(),
-        text: () => textSheet(),
+        goals: () => goalsSheet(),
+        camera: () => (isToday ? openCamera() : openGallery({ date })),
+        text: () => textSheet({ date }),
+        fav: () => pickFavoriteSheet({ date }),
         recipe: () => pickRecipeSheet({ date }),
         open: (b) => { const e = day.entries.find((x) => x.id === b.dataset.id); if (e) entrySheet(date, e); },
       });

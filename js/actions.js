@@ -2,8 +2,9 @@
 
 import { store } from './store.js';
 import { sheet, toast, confirmDialog, mealPicker, icon, photoImg, hydratePhotos, go, sheetSettled } from './ui.js';
-import { uid, ymd, addDays, localIso, toLocalInput, mealForTime, esc, guessEmoji, fmtTime, MEAL_LABEL } from './util.js';
-import { scale, chips, nutritionInputs, readNutritionForm, line, fmt as fmtN } from './nutrition.js';
+import { uid, ymd, addDays, localIso, toLocalInput, mealForTime, esc, guessEmoji, fmtTime, fmtDay, MEAL_LABEL } from './util.js';
+import { NUTRIENTS, scale, chips, nutritionInputs, readNutritionForm, line, fmt as fmtN } from './nutrition.js';
+import { foodKey, savable, findFood } from './foods.js';
 import { resizeImage } from './image.js';
 import { takePhoto } from './camera.js';
 import { readPaprikaFile, fromPaprika, base64ToBlob } from './paprika.js';
@@ -15,28 +16,68 @@ const PORTIONS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3];
 const fmtX = (p) => ({ 0.25: '¼', 0.5: '½', 0.75: '¾', 1.5: '1½' }[p] || String(p)) + '×';
 const buzz = () => navigator.vibrate?.(12);
 
+/** The `remember` part of an entry change: keep this food's nutrition for next time. */
+function rememberAs(name, { emoji, nutrition, note = null, by, from }) {
+  const key = foodKey(name);
+  return key && nutrition ? { key, food: { name, emoji: emoji || guessEmoji(name), nutrition, note, by, from, at: localIso() } } : undefined;
+}
+
+// ---------- adding to a past day ----------
+
+const USUAL = { breakfast: '08:00', lunch: '12:00', dinner: '18:00', snack: '15:00' };
+/** Now, or on a past day the usual time of that meal. */
+const timeOn = (forDay, meal = 'lunch') => (forDay && forDay !== ymd() ? new Date(`${forDay}T${USUAL[meal]}`) : new Date());
+/** On a past day, picking the meal sets its usual time until you set one yourself. */
+function mealSetsTime(form, forDay) {
+  if (!forDay || forDay === ymd()) return;
+  let own = false;
+  form.time.addEventListener('input', () => { own = true; });
+  form.addEventListener('change', (e) => { if (e.target.name === 'meal' && !own) form.time.value = `${forDay}T${USUAL[e.target.value]}`; });
+}
+const dayNote = (forDay) => (forDay && forDay !== ymd() ? `<p class="muted small day-note">${icon('calendar', 14)} Adding to ${fmtDay(forDay)}</p>` : '');
+
+/** Pick a favorite to log on a day. */
+export async function pickFavoriteSheet({ date } = {}) {
+  const favs = await store.favorites();
+  const s = sheet(`
+    <h2>Log a favorite</h2>${dayNote(date)}
+    <div class="rpick">${favs.length ? favs.map((f) => `<button class="rpick-row" data-id="${esc(f.id)}"><span class="rpick-img emoji">${esc(f.emoji || '🍽️')}</span>
+      <span class="rpick-text"><b>${esc(f.name)}</b><small>${line(f.nutrition)}</small></span>${icon('right', 18)}</button>`).join('') : '<p class="muted center">No favorites yet.</p>'}</div>`);
+  s.el.querySelector('.rpick').addEventListener('click', async (e) => {
+    const id = e.target.closest('[data-id]')?.dataset.id;
+    if (!id) return;
+    s.close();
+    await sheetSettled();
+    portionSheet(favs.find((f) => f.id === id), { date });
+  });
+}
+
 // ---------- favorites ----------
 
-export async function logFavorite(fav, portion = 1, meal) {
-  const now = new Date();
+let lastTap = { id: null, at: 0 };
+
+export async function logFavorite(fav, portion = 1, meal, forDay) {
+  if (lastTap.id === fav.id && Date.now() - lastTap.at < 800) return; // a double tap is one serving
+  lastTap = { id: fav.id, at: Date.now() };
+  const now = timeOn(forDay, meal);
   const date = ymd(now);
   const entry = {
     id: uid('e'), time: localIso(now), meal: meal || mealForTime(now), kind: 'favorite',
     title: fav.name, emoji: fav.emoji || guessEmoji(fav.name), note: '', photo: null, image: fav.image || null,
     portion, base: fav.nutrition, nutrition: scale(fav.nutrition, portion), status: 'analyzed',
-    claudeNote: null, source: { type: 'favorite', id: fav.id }, createdAt: localIso(now),
+    claudeNote: null, source: { type: 'favorite', id: fav.id }, createdAt: localIso(),
   };
   await store.enqueue('entry.add', { date, entry });
   buzz();
-  toast(`Logged <b>${esc(fav.name)}</b>${portion !== 1 ? ` · ${fmtX(portion)}` : ''}`, {
+  toast(`Logged <b>${esc(fav.name)}</b>${portion !== 1 ? ` · ${fmtX(portion)}` : ''}${date !== ymd() ? ` · ${fmtDay(date)}` : ''}`, {
     actions: [
       { label: 'Undo', onClick: () => store.enqueue('entry.delete', { date, id: entry.id }) },
-      ...(portion === 1 ? [{ label: 'Portion', onClick: () => portionSheet(fav, { replace: { date, id: entry.id } }) }] : []),
+      ...(portion === 1 ? [{ label: 'Portion', onClick: () => portionSheet(fav, { date, replace: { date, id: entry.id } }) }] : []),
     ],
   });
 }
 
-export function portionSheet(fav, { replace } = {}) {
+export function portionSheet(fav, { replace, date } = {}) {
   const s = sheet(`
     <div class="sheet-head"><div class="fav-emoji big">${esc(fav.emoji || '🍽️')}</div>
       <div><h2>${esc(fav.name)}</h2><p class="muted">${line(fav.nutrition)} per 1×</p></div></div>
@@ -54,7 +95,8 @@ export function portionSheet(fav, { replace } = {}) {
     e.preventDefault();
     s.close();
     if (replace) await store.enqueue('entry.delete', replace);
-    await logFavorite(fav, val(), form.meal.value);
+    lastTap.id = null; // chosen here on purpose, so never a double tap
+    await logFavorite(fav, val(), form.meal.value, date);
   });
 }
 
@@ -104,7 +146,7 @@ export function favoriteSheet(fav = null, { fromEntry, fromRecipe } = {}) {
 
 // ---------- photo & text logging ----------
 
-function pickImage(capture) {
+function pickImage(capture, date) {
   document.querySelectorAll('input.picker').forEach((x) => x.remove());
   const input = document.createElement('input');
   input.className = 'picker';
@@ -113,19 +155,19 @@ function pickImage(capture) {
   if (capture) input.setAttribute('capture', 'environment');
   input.style.display = 'none';
   document.body.appendChild(input);
-  input.onchange = () => { const f = input.files[0]; input.remove(); if (f) photoChosen(f, { fromGallery: !capture }); };
+  input.onchange = () => { const f = input.files[0]; input.remove(); if (f) photoChosen(f, { fromGallery: !capture, date }); };
   input.click();
 }
-export async function openCamera() {
+export async function openCamera({ date } = {}) {
   const shot = await takePhoto();
-  if (shot instanceof Blob) return photoChosen(shot, { ready: true });
-  if (shot === 'gallery') return pickImage(false);
+  if (shot instanceof Blob) return photoChosen(shot, { ready: true, date });
+  if (shot === 'gallery') return pickImage(false, date);
   if (shot === 'denied') toast('Camera access is off for Food Log. Using your phone’s camera app instead.', { duration: 5000 });
-  if (shot === 'denied' || shot === 'unsupported') return pickImage(true);
+  if (shot === 'denied' || shot === 'unsupported') return pickImage(true, date);
 }
-export const openGallery = () => pickImage(false);
+export const openGallery = ({ date } = {}) => pickImage(false, date);
 
-export async function photoChosen(file, { fromGallery = false, ready = false } = {}) {
+export async function photoChosen(file, { fromGallery = false, ready = false, date: forDay } = {}) {
   let blob;
   if (ready) blob = file;
   else {
@@ -135,6 +177,7 @@ export async function photoChosen(file, { fromGallery = false, ready = false } =
   }
   let when = new Date();
   if (fromGallery && file.lastModified && Date.now() - file.lastModified < 3 * 86400e3) when = new Date(file.lastModified);
+  if (forDay && ymd(when) !== forDay) when = timeOn(forDay);
   const url = URL.createObjectURL(blob);
   const s = sheet(`
     <form class="stack">
@@ -146,6 +189,7 @@ export async function photoChosen(file, { fromGallery = false, ready = false } =
       <button class="btn primary xl" type="submit">${icon('check')} Save for review</button>
     </form>`, { cls: 'photo-sheet', onClose: () => setTimeout(() => URL.revokeObjectURL(url), 400) });
   const form = s.el.querySelector('form');
+  mealSetsTime(form, forDay);
   s.el.querySelector('.quick-notes').addEventListener('click', (e) => {
     const b = e.target.closest('[data-note]');
     if (!b) return;
@@ -170,17 +214,32 @@ export async function photoChosen(file, { fromGallery = false, ready = false } =
   });
 }
 
-export function textSheet() {
+export function textSheet({ date: forDay } = {}) {
+  const when = timeOn(forDay);
   const s = sheet(`
-    <h2>What did you eat?</h2>
+    <h2>What did you eat?</h2>${dayNote(forDay)}
     <form class="stack">
       <label class="field"><textarea name="text" rows="3" required placeholder="e.g. Turkey sandwich on whole wheat, apple, handful of almonds" enterkeyhint="done"></textarea></label>
-      ${mealPicker(mealForTime())}
-      <label class="field compact"><span>Time</span><input name="time" type="datetime-local" value="${toLocalInput()}"></label>
-      <button class="btn primary xl" type="submit">${icon('check')} Save for review</button>
+      ${mealPicker(mealForTime(when))}
+      <label class="field compact"><span>Time</span><input name="time" type="datetime-local" value="${toLocalInput(when.toISOString())}"></label>
+      <div class="known" data-known hidden></div>
+      <button class="btn primary xl" type="submit">${icon('check')} <span data-label>Save for review</span></button>
     </form>`);
   const form = s.el.querySelector('form');
+  mealSetsTime(form, forDay);
   setTimeout(() => form.text.focus(), 280);
+  // Logged before? Then its saved nutrition is used and nothing goes to review.
+  let foods = {}, favs = [];
+  const known = () => findFood(form.text.value, foods, favs);
+  const showKnown = () => {
+    const f = known();
+    const box = form.querySelector('[data-known]');
+    box.hidden = !f;
+    if (f) box.innerHTML = `${icon('check', 16)}<span><b>You’ve logged this before</b><small>${line(f.nutrition)}</small></span>`;
+    form.querySelector('[data-label]').textContent = f ? 'Log it' : 'Save for review';
+  };
+  form.text.addEventListener('input', showKnown);
+  Promise.all([store.foods(), store.favorites()]).then(([a, b]) => { foods = a; favs = b; showKnown(); }).catch(() => {});
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const t = new Date(form.time.value || Date.now());
@@ -190,9 +249,20 @@ export function textSheet() {
       id: uid('e'), time: localIso(t), meal: form.meal.value, kind: 'text', title: text, emoji: guessEmoji(text), note: '',
       photo: null, image: null, portion: 1, status: 'pending', nutrition: null, claudeNote: null, source: null, createdAt: localIso(),
     };
+    const f = known();
+    if (f) {
+      Object.assign(entry, {
+        title: f.name, emoji: f.emoji || entry.emoji, status: 'analyzed', analyzedBy: 'saved',
+        base: f.nutrition, nutrition: f.nutrition, claudeNote: f.note || null, source: { type: 'saved', id: f.key },
+      });
+    }
     s.close();
     await store.enqueue('entry.add', { date, entry });
     buzz();
+    if (f) {
+      toast(`Logged <b>${esc(f.name)}</b> · ${line(f.nutrition)}`, { actions: [{ label: 'Undo', onClick: () => store.enqueue('entry.delete', { date, id: entry.id }) }] });
+      return;
+    }
     toast('Saved · <b>pending review</b>');
   });
 }
@@ -241,8 +311,17 @@ export function entrySheet(date, e) {
       patch.nutrition = nutrition;
       if (!analyzed) { patch.status = 'analyzed'; patch.analyzedBy = 'me'; }
     }
+    // Numbers you typed yourself are the ones to use next time.
+    const p = patch.portion || 1;
+    const was = scalable ? scale(e.base, p) : e.nutrition;
+    let remember;
+    if (nutrition && NUTRIENTS.some(({ key }) => nutrition[key] !== (was?.[key] ?? null))) {
+      const one = scale(nutrition, 1 / p);
+      if (scalable) patch.base = one;
+      if ((e.kind === 'text' || e.kind === 'photo') && savable(patch.note)) remember = rememberAs(patch.title, { emoji: e.emoji, nutrition: one, by: 'me', from: e.id });
+    }
     s.close();
-    await store.enqueue('entry.update', { date, id: e.id, newDate, patch });
+    await store.enqueue('entry.update', { date, id: e.id, newDate, patch, remember });
     toast('Entry saved');
   });
   s.el.querySelector('[data-fav]')?.addEventListener('click', () => {
@@ -251,7 +330,8 @@ export function entrySheet(date, e) {
   });
   s.el.querySelector('[data-redo]')?.addEventListener('click', async () => {
     s.close();
-    await store.enqueue('entry.update', { date, id: e.id, patch: { status: 'pending', nutrition: null, claudeNote: null } });
+    const note = e.portion && e.portion !== 1 ? [e.note, `${e.portion}× portion`].filter(Boolean).join(', ') : e.note;
+    await store.enqueue('entry.update', { date, id: e.id, patch: { status: 'pending', nutrition: null, claudeNote: null, base: null, portion: 1, note, source: null, redoAt: localIso() } });
     toast('Sent back for review');
   });
   s.el.querySelector('[data-del]').addEventListener('click', async () => {
@@ -547,7 +627,7 @@ export async function pickRecipeSheet({ date } = {}) {
         const per = r.nutrition?.status === 'analyzed' ? r.nutrition.perServing : null;
         return `<button class="rpick-row" data-id="${esc(r.id)}">${thumb(r)}
           <span class="rpick-text"><b>${esc(r.title)}</b>
-          <small>${recent.has(r.id) ? `${icon('clock', 12)} recent · ` : r.favorite ? `${icon('star', 12)} ` : ''}${per ? `${fmtN(per.satFat)} g sat · ${fmtN(per.fiber)} g fiber per serving` : 'nutrition pending'}</small></span>
+          <small>${recent.has(r.id) ? `${icon('clock', 12)} recent · ` : r.favorite ? `${icon('star', 12)} ` : ''}${per ? `${line(per)} per serving` : 'nutrition pending'}</small></span>
           ${icon('right', 18)}</button>`;
       }).join('');
     hydratePhotos(list);
@@ -597,7 +677,7 @@ export function logRecipeSheet(r, { date: forDay } = {}) {
       status: per ? 'analyzed' : 'pending', claudeNote: null, source: { type: 'recipe', id: r.id }, createdAt: localIso(),
     };
     s.close();
-    await store.enqueue('entry.add', { date, entry });
+    await store.enqueue('entry.add', { date, entry, remember: per ? rememberAs(r.title, { nutrition: per, by: 'recipe', from: r.id }) : undefined });
     if (!per && r.nutrition?.status !== 'pending') await store.enqueue('recipe.update', { id: r.id, patch: { nutrition: { status: 'pending' } } });
     buzz();
     toast(`Logged <b>${esc(r.title)}</b>`, { actions: [{ label: 'Undo', onClick: () => store.enqueue('entry.delete', { date, id: entry.id }) }] });

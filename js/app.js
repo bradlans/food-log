@@ -43,6 +43,11 @@ const tabbar = document.getElementById('tabbar');
 let current = null; // {path, html, live}
 let renderSeq = 0;
 let deferred = false;
+let touching = false; // a finger is down: don't swap the page out from under it
+let waiting = false;  // a redraw is waiting for that finger to lift
+
+// The sync pill updates on its own, so it never counts as a reason to redraw.
+const bare = (html) => html.replace(/<a class="sync-pill[\s\S]*?<\/a>/g, '');
 
 function routePath() { return (location.hash || '#/').slice(1) || '/'; }
 
@@ -87,12 +92,18 @@ async function render({ soft = false } = {}) {
   }
   if (seq !== renderSeq) return; // a newer render started
   const samePage = current && current.path === path;
-  if (soft && samePage && current.html === out.html) return;
+  if (soft && samePage && bare(current.html) === bare(out.html)) return;
+  if (soft && samePage && touching) {
+    waiting = true;
+    setTimeout(() => { if (waiting) { waiting = touching = false; softRender(); } }, 3000); // in case the lift is never reported
+    return;
+  }
   const y = scrollY;
   // Fresh root each render so event listeners never pile up.
   const page = document.createElement('div');
   page.className = 'page';
   page.innerHTML = out.html;
+  if (samePage) keepPictures(viewEl, page);
   viewEl.replaceChildren(page);
   out.mount?.(page);
   current = { path, html: out.html, live: out.live !== false, tab: out.tab };
@@ -102,6 +113,25 @@ async function render({ soft = false } = {}) {
   if (samePage) scrollTo(0, y);
   else scrollTo(0, 0);
 }
+
+/** Move pictures that are already showing into the redrawn page, so they don't flash. */
+function keepPictures(from, to) {
+  const old = new Map();
+  from.querySelectorAll('img[src]').forEach((i) => old.set(`${i.dataset.photo || i.src}|${i.className}`, i));
+  to.querySelectorAll('img').forEach((i) => {
+    const k = `${i.dataset.photo || i.src}|${i.className}`;
+    const was = old.get(k);
+    if (was) { old.delete(k); i.replaceWith(was); }
+  });
+}
+
+addEventListener('pointerdown', () => { touching = true; }, true);
+const lifted = () => {
+  touching = false;
+  if (waiting) setTimeout(() => { if (waiting && !touching) { waiting = false; softRender(); } }, 80); // after the tap itself
+};
+addEventListener('pointerup', lifted, true);
+addEventListener('pointercancel', lifted, true);
 
 // Re-render when data changes, but never while you're typing in a field.
 function softRender() {
@@ -116,11 +146,17 @@ function softRender() {
 window.rerender = () => render({ soft: true });
 
 store.addEventListener('change', softRender);
+store.addEventListener('change', drawPills);
+store.addEventListener('status', drawPills);
 household.addEventListener('change', softRender);
 household.addEventListener('status', () => { if (/^#\/(grocery|dinners)/.test(location.hash)) softRender(); });
-store.addEventListener('status', () => {
-  document.querySelectorAll('.sync-pill').forEach((p) => { p.outerHTML = syncPill(); });
-});
+function drawPills() {
+  const html = syncPill();
+  const t = document.createElement('div');
+  t.innerHTML = html;
+  const want = t.innerHTML; // as the browser writes it, to compare
+  document.querySelectorAll('.sync-pill').forEach((p) => { if (p.outerHTML !== want) p.outerHTML = html; });
+}
 addEventListener('hashchange', () => render());
 
 // Tab bar (food tracking off: just recipes, dinners and groceries)

@@ -1,19 +1,22 @@
 # Food Log
 
-A personal, phone-first food log and recipe box aimed at lowering LDL: it tracks **saturated fat** and **fiber** (plus soluble fiber, calories, protein).
+A personal, phone-first food log and recipe box. You choose what to optimize for (saturated fat, sugar, fiber, soluble fiber, calories, protein); it starts out aimed at lowering LDL with **saturated fat** and **fiber**.
 
 **App:** <https://bradlans.github.io/food-log/> · **Data:** private repo `bradlans/food-log-data`
 
 - Log a meal in seconds: one-tap favorites (hold for ½×, 2×…), a photo, or a quick text line. Meals are auto-tagged breakfast / lunch / dinner / snack by time.
 - No nutrition lookups while eating. Photos and text are saved as **pending**; a moment later the review runs by itself, estimates everything in one batch and writes it back (you can also say “check my food log” on your computer).
-- Day view with sat-fat and fiber rings against your goals (≤ 15 g, ≥ 30 g), per-entry notes and a daily review summary.
+- **Goals** (Add tab → *Goals*, the Log, or More): pick a preset (Heart health, Calories, Protein, Fiber) or up to three nutrients, and set the daily numbers. The Add tab, log rings, favorites, stats and review notes follow it.
+- **Saved foods**: a food you've logged before is filled in right away from `foods.json` in the data repo, with no review. “orange”, “1 orange” and “an Orange” count as the same food. Correct an entry's numbers and those are used next time; *Re-analyze* on an entry gets a fresh estimate.
+- **Sugar** is total sugar (fruit and milk included), for foods logged from when it was added on. Recipes and older foods have no sugar number: they show “–”, a total with some missing shows “+”, and stats skip those days for sugar. While sugar is one of your goals, a saved food without a number is reviewed once more when you type it.
+- Day view with a ring per goal, per-entry notes and a daily review summary. Any past day can be opened (arrows, swipe or tap the date) to add, edit or delete entries.
 - Recipe box: paste or share a recipe URL (schema.org Recipe import), **snap or upload a photo of a recipe** (cookbook page, card, handwriting; one photo per page) and the review turns it into a recipe, edit or write recipes by hand, servings scaler, checkable ingredients, cooking mode that keeps the screen on, tags, search, favorites, Paprika import, a cholesterol-friendly rating with swaps once analyzed, **Suggested changes** (healthier edits you tick and apply with one tap, with Undo; or **Comment first** to say what should or shouldn't change, and the suggestions are revised before you apply), and “Log a serving”.
 - Works offline: changes queue on the phone and sync when you're back online.
 - **Add** tab (was Favorites): snap, type or log a recipe, plus your favorites. Hold a favorite for a different portion, edit, or **Remove from favorites** (with Undo).
 - **Groceries** tab: add items (`2 lb chicken`, or several at once with commas), auto-sorted by aisle, check off, edit amount/note/aisle, remove, clear what's in the cart. **Usual items** are quick-add buttons. On a recipe, tick ingredients and tap **Add to grocery list** (or add them all).
 - **Dinners** tab: the week Sunday to Saturday; tap a day to pick a recipe or type a dinner. One button puts the week's ingredients on the grocery list. Recipes also have a **Plan for dinner** button.
 - **Share groceries & dinners** (Groceries → share icon, or More): live-shared with someone else, like the hunting map's shared folders. See *Sharing* below.
-- **Stats & trends** (More): days you hit each goal, both goals, streaks, daily averages, and sat fat and fiber charts with the goal line (tap a bar), for 2 weeks to all time.
+- **Stats & trends** (More): days you hit each goal, both goals, streaks, daily averages, and a chart per goal with the goal line (tap a bar), for 2 weeks to all time.
 - **Food tracking** switch (More): off hides favorites, the log, photos, stats and nutrition, leaving recipes, dinners and groceries. It's per phone.
 
 ## Phone setup (once)
@@ -59,6 +62,8 @@ index.html, css/app.css, sw.js, manifest.webmanifest
 js/app.js         routing, tab bar, share target
 js/store.js       offline outbox + sync (one commit per flush, retries on conflicts)
 js/gh.js          GitHub Git Data API client
+js/goals.js       the “What are you optimizing for?” sheet
+js/foods.js       saved foods: matching what you typed to nutrition you already have
 js/mock.js        demo mode (fake repo in the browser)
 js/actions.js     logging, favorites, recipes, Paprika import, bookmark clips
 js/clip.js        the Save to Food Log bookmark (code + decoding)

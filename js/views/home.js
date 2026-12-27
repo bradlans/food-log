@@ -1,7 +1,8 @@
 import { store } from '../store.js';
 import { icon, bind, longPress, syncPill, photoImg, hydratePhotos, sheet, toast, sheetSettled } from '../ui.js';
 import { esc, ymd, greeting, fmtDayLong } from '../util.js';
-import { sum, fmt } from '../nutrition.js';
+import { sum, fmt, focused, goalMet, focusDots, totalText } from '../nutrition.js';
+import { goalsSheet } from '../goals.js';
 import { reviewStatus } from '../review.js';
 import { logFavorite, portionSheet, favoriteSheet, textSheet, openCamera, pickRecipeSheet } from '../actions.js';
 
@@ -10,8 +11,15 @@ export async function homeView() {
   const [favs, day, goals, pending] = await Promise.all([store.favorites(), store.day(today), store.goals(), store.pendingCount()]);
   const done = day.entries.filter((e) => e.status === 'analyzed');
   const t = sum(done.map((e) => e.nutrition));
-  const satPct = Math.min(100, (t.satFat / goals.satFatMax) * 100);
-  const fibPct = Math.min(100, (t.fiber / goals.fiberMin) * 100);
+  const focus = focused(goals);
+  const bar = (x) => {
+    const v = t[x.key];
+    const state = x.mode === 'max' ? (v > x.limit ? 'over' : '') : goalMet(x, v) ? 'met' : '';
+    return `<div class="tbar ${x.cls} ${state}">
+      <div class="tbar-top"><span>${x.key === 'satFat' ? 'Sat fat' : x.label}</span><b>${totalText(done.map((e) => e.nutrition), x.key)}<small> / ${x.limit}${x.unit ? ' ' + x.unit : ''}</small></b></div>
+      <div class="meter"><i style="width:${x.limit ? Math.min(100, (v / x.limit) * 100) : 100}%"></i></div>
+    </div>`;
+  };
 
   const html = `
   <header class="top">
@@ -30,20 +38,16 @@ export async function homeView() {
     </div>
   </section>
 
-  <a class="today-card" href="#/log/${today}">
-    <div class="tbar sat ${t.satFat > goals.satFatMax ? 'over' : ''}">
-      <div class="tbar-top"><span>Sat fat</span><b>${fmt(t.satFat)}<small> / ${goals.satFatMax} g</small></b></div>
-      <div class="meter"><i style="width:${satPct}%"></i></div>
-    </div>
-    <div class="tbar fiber ${t.fiber >= goals.fiberMin ? 'met' : ''}">
-      <div class="tbar-top"><span>Fiber</span><b>${fmt(t.fiber)}<small> / ${goals.fiberMin} g</small></b></div>
-      <div class="meter"><i style="width:${fibPct}%"></i></div>
-    </div>
+  <section>
+  <div class="section-head"><h2>Today</h2><button class="link" data-act="goals">${icon('sliders', 15)} Goals</button></div>
+  <a class="today-card n${focus.length}" href="#/log/${today}">
+    ${focus.map(bar).join('')}
     <div class="today-foot">
       <span>${day.entries.length} logged today · ${fmt(t.kcal, 'kcal')} kcal</span>
       ${pending ? `<span class="pending-badge">${icon('hourglass', 13)} ${pending} pending</span>` : `<span class="muted">${icon('right', 16)}</span>`}
     </div>
   </a>
+  </section>
   ${reviewStatus({ pending })}
 
   <section>
@@ -55,7 +59,7 @@ export async function homeView() {
           ${f.image ? `<span class="fav-img">${photoImg(f.image, '', f.name)}</span>` : `<span class="fav-emoji">${esc(f.emoji || '🍽️')}</span>`}
           <span class="fav-name">${esc(f.name)}</span>
           <span class="fav-meta"><b>${fmt(f.nutrition?.kcal, 'kcal')}</b> kcal</span>
-          <span class="fav-dots"><span class="d sat">${fmt(f.nutrition?.satFat)}g sat</span><span class="d fiber">${fmt(f.nutrition?.fiber)}g fiber</span></span>
+          <span class="fav-dots">${focusDots(f.nutrition)}</span>
         </button>`).join('')}
       <button class="fav-tile add" data-act="newfav">${icon('plus', 28)}<span class="fav-name">Add favorite</span></button>
     </div>
@@ -69,6 +73,7 @@ export async function homeView() {
         camera: () => openCamera(),
         recipe: () => pickRecipeSheet(),
         text: () => textSheet(),
+        goals: () => goalsSheet(),
         newfav: () => favoriteSheet(),
         log: (b) => { const f = favs.find((x) => x.id === b.dataset.id); if (f) { b.classList.add('pop'); logFavorite(f); } },
       });

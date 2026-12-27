@@ -49,6 +49,7 @@ const P = {
   cart: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
   share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98"/>',
   chart: '<path d="M3 3v18h18"/><path d="M8 17v-5M13 17V8M18 17v-9"/>',
+  cube: '<path d="M21 8v8l-9 5-9-5V8l9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
   plusCircle: '<circle cx="12" cy="12" r="10"/><path d="M8 12h8M12 8v8"/>',
   grid: '<rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/>',
 };
@@ -122,8 +123,11 @@ export function sheet(html, { cls = '', onClose } = {}) {
   let resolve;
   const done = new Promise((r) => (resolve = r));
   let closed = false;
+  // A second tap on the button while the sheet slides away must not save twice.
+  wrap.addEventListener('submit', (e) => { if (closed) { e.preventDefault(); e.stopPropagation(); } }, true);
   const teardown = (value) => {
     closed = true;
+    wrap.style.pointerEvents = 'none';
     removeEventListener('popstate', onPop);
     wrap.classList.remove('open');
     setTimeout(() => {
@@ -217,7 +221,9 @@ export function mealPicker(selected, name = 'meal') {
     <label class="seg-item"><input type="radio" name="${name}" value="${m}" ${m === selected ? 'checked' : ''}><span>${MEAL_LABEL[m]}</span></label>`).join('')}</div>`;
 }
 
-export function ring(value, goal, { cls, label, unit = 'g', mode = 'max' }) {
+export function ring(value, goal, { cls, label, unit = 'g', mode = 'max', shown = null }) {
+  // shown: the total as text when some entries have no number ("8+"), or none do ("–")
+  const u = unit ? ` ${unit}` : '';
   const v = Number(value) || 0;
   const pct = goal ? Math.min(v / goal, 1) : 0;
   const R = 34, C = 2 * Math.PI * R;
@@ -225,13 +231,15 @@ export function ring(value, goal, { cls, label, unit = 'g', mode = 'max' }) {
   const met = mode === 'min' && v >= goal;
   const state = over ? 'over' : met ? 'met' : '';
   const sub = mode === 'max'
-    ? (over ? `${(v - goal).toFixed(1).replace(/\.0$/, '')} ${unit} over` : `${(goal - v).toFixed(1).replace(/\.0$/, '')} ${unit} left`)
-    : (met ? 'Goal met' : `${(goal - v).toFixed(1).replace(/\.0$/, '')} ${unit} to go`);
+    ? (over ? `${(v - goal).toFixed(1).replace(/\.0$/, '')}${u} over` : `${(goal - v).toFixed(1).replace(/\.0$/, '')}${u} left`)
+    : (met ? 'Goal met' : `${(goal - v).toFixed(1).replace(/\.0$/, '')}${u} to go`);
+  const text = shown ?? String(Math.round(v * 10) / 10);
+  const note = text === '–' ? 'No numbers' : text.endsWith('+') && !state ? 'Some missing' : sub;
   return `<div class="ring ${cls} ${state}">
     <svg viewBox="0 0 80 80"><circle class="track" cx="40" cy="40" r="${R}"/>
       <circle class="bar" cx="40" cy="40" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct)}"/></svg>
-    <div class="ring-center"><b>${String(Math.round(v * 10) / 10)}</b><small>/ ${goal} ${unit}</small></div>
-    <div class="ring-label"><span>${label}</span><small>${sub}</small></div>
+    <div class="ring-center"><b>${text}</b><small>/ ${goal}${u}</small></div>
+    <div class="ring-label"><span>${label}</span><small>${note}</small></div>
   </div>`;
 }
 

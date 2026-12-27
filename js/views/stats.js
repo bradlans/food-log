@@ -1,7 +1,7 @@
 import { store } from '../store.js';
 import { icon, bind, emptyState } from '../ui.js';
 import { esc, ymd, addDays, parseYmd, dayPath } from '../util.js';
-import { sum, fmt } from '../nutrition.js';
+import { NUTRIENTS, sum, fmt, lacking, focused, goalMet, goalText } from '../nutrition.js';
 
 const RANGES = [['14', '2 weeks'], ['30', '30 days'], ['90', '3 months'], ['all', 'All']];
 const ui = { range: '30' };
@@ -20,7 +20,9 @@ async function loadDays() {
   return list.map((date) => {
     const es = D[dayPath(date)]?.entries || [];
     const done = es.filter((e) => e.status === 'analyzed');
-    return { date, t: sum(done.map((e) => e.nutrition)), n: done.length, pending: es.length - done.length };
+    const ns = done.map((e) => e.nutrition);
+    // gaps: nutrients some entry has no number for, so that day can't be judged on them
+    return { date, t: sum(ns), gaps: NUTRIENTS.filter((x) => lacking(ns, x.key)).map((x) => x.key), n: done.length, pending: es.length - done.length };
   }).filter((d) => d.n > 0);
 }
 
@@ -87,7 +89,7 @@ function weekly(days) {
     if (!m.has(wk)) m.set(wk, []);
     m.get(wk).push(d);
   }
-  return [...m.entries()].map(([wk, list]) => ({ wk, list, satFat: avg(list, 'satFat'), fiber: avg(list, 'fiber') }));
+  return [...m.entries()].map(([wk, list]) => ({ wk, list }));
 }
 
 export async function statsView() {
@@ -95,22 +97,24 @@ export async function statsView() {
   const today = ymd();
   const from = ui.range === 'all' ? (all[0]?.date || today) : addDays(today, -(+ui.range - 1));
   const days = all.filter((d) => d.date >= from);
+  const focus = focused(goals);
+  const has = (x) => (d) => !d.gaps.includes(x.key); // every entry that day has a number for it
+  const ok = (x) => (d) => has(x)(d) && goalMet(x, d.t[x.key]);
+  const whole = (d) => focus.every((x) => has(x)(d));
   const full = days.filter((d) => d.date < today); // finished days count toward goals
-  const satOk = (d) => d.t.satFat <= goals.satFatMax;
-  const fibOk = (d) => d.t.fiber >= goals.fiberMin;
-  const solOk = (d) => goals.solubleFiberMin && d.t.solubleFiber >= goals.solubleFiberMin;
-  const both = (d) => satOk(d) && fibOk(d);
-  const st = streaks(all.filter((d) => d.date < today), both);
-  const sat = full.filter(satOk).length, fib = full.filter(fibOk).length, bth = full.filter(both).length, sol = full.filter(solOk).length;
+  const meanOf = (x, list) => avg(list.filter(has(x)), x.key);
+  const allOk = (d) => focus.every((x) => ok(x)(d));
+  const allName = focus.length === 1 ? 'your goal' : focus.length === 2 ? 'both goals' : 'all goals';
+  const st = streaks(all.filter((d) => d.date < today && whole(d)), allOk);
   const useWeeks = days.length > 45;
+  const amount = (x, v) => `${fmt(v, x.key)}${x.unit ? ' ' + x.unit : ''}`;
 
-  const tip = (d) => `${short(d.date)}${d.date === today ? ' (so far)' : ''}|Sat fat ${fmt(d.t.satFat)} g ${satOk(d) ? '✓' : '✗ over'}|Fiber ${fmt(d.t.fiber)} g ${fibOk(d) ? '✓' : '✗ short'}|${fmt(d.t.kcal, 'kcal')} kcal`;
-  const satPts = useWeeks
-    ? weekly(days).map((w) => ({ label: short(w.wk), v: w.satFat, tip: `Week of ${short(w.wk)}|Avg sat fat ${fmt(w.satFat)} g|${w.list.filter(satOk).length} of ${w.list.length} days at goal` }))
-    : days.map((d) => ({ label: short(d.date), v: d.t.satFat, tip: tip(d) }));
-  const fibPts = useWeeks
-    ? weekly(days).map((w) => ({ label: short(w.wk), v: w.fiber, tip: `Week of ${short(w.wk)}|Avg fiber ${fmt(w.fiber)} g|${w.list.filter(fibOk).length} of ${w.list.length} days at goal` }))
-    : days.map((d) => ({ label: short(d.date), v: d.t.fiber, tip: tip(d) }));
+  const tip = (d) => [`${short(d.date)}${d.date === today ? ' (so far)' : ''}`,
+    ...focus.map((x) => `${x.label} ${!has(x)(d) ? 'has no number' : `${amount(x, d.t[x.key])} ${ok(x)(d) ? '✓' : x.mode === 'max' ? '✗ over' : '✗ short'}`}`),
+    ...(goals.focus.includes('kcal') ? [] : [`${fmt(d.t.kcal, 'kcal')} kcal`])].join('|');
+  const points = (x) => (useWeeks
+    ? weekly(days).map((w) => ({ label: short(w.wk), v: meanOf(x, w.list), tip: `Week of ${short(w.wk)}|${w.list.some(has(x)) ? `Avg ${x.label.toLowerCase()} ${amount(x, meanOf(x, w.list))}|${w.list.filter(ok(x)).length} of ${w.list.filter(has(x)).length} days at goal` : `No ${x.label.toLowerCase()} numbers`}` }))
+    : days.map((d) => ({ label: short(d.date), v: has(x)(d) ? d.t[x.key] : 0, tip: tip(d) })));
 
   const tile = (n, of, label, cls, ic) => `<div class="stat-tile ${cls}"><span class="stat-ic">${icon(ic, 16)}</span><b>${n}<small> / ${of}</small></b><span>${label}</span><i class="meter"><i style="width:${pct(n, of)}%"></i></i><small class="muted">${pct(n, of)}% of days</small></div>`;
 
@@ -125,43 +129,33 @@ export async function statsView() {
   <p class="hint">${days.length} day${days.length > 1 ? 's' : ''} tracked since ${esc(short(days[0].date))}. Goals count finished days only${days.some((d) => d.date === today) ? ' (today is still going)' : ''}.</p>
 
   <section class="stat-grid">
-    ${tile(sat, full.length, `Sat fat ≤ ${goals.satFatMax} g`, 'sat', 'flame')}
-    ${tile(fib, full.length, `Fiber ≥ ${goals.fiberMin} g`, 'fiber', 'leaf')}
-    ${tile(bth, full.length, 'Both goals', 'both', 'check')}
-    <div class="stat-tile streak"><span class="stat-ic">${icon('sparkles', 16)}</span><b>${st.current}<small> day${st.current === 1 ? '' : 's'}</small></b><span>Current streak, both goals</span><small class="muted">Best: ${st.best} day${st.best === 1 ? '' : 's'}</small></div>
+    ${focus.map((x) => tile(full.filter(ok(x)).length, full.filter(has(x)).length, `${x.label} ${goalText(x)}`, x.cls, x.icon)).join('')}
+    ${focus.length > 1 ? tile(full.filter(allOk).length, full.filter(whole).length, allName[0].toUpperCase() + allName.slice(1), 'both', 'check') : ''}
+    <div class="stat-tile streak"><span class="stat-ic">${icon('sparkles', 16)}</span><b>${st.current}<small> day${st.current === 1 ? '' : 's'}</small></b><span>Current streak, ${allName}</span><small class="muted">Best: ${st.best} day${st.best === 1 ? '' : 's'}</small></div>
   </section>
 
   <section class="card">
     <h2>Daily averages</h2>
     <div class="avg-row">
-      <div class="sat"><b>${fmt(avg(days, 'satFat'))}<small> g</small></b><span>sat fat</span></div>
-      <div class="fiber"><b>${fmt(avg(days, 'fiber'))}<small> g</small></b><span>fiber</span></div>
-      <div class="sol"><b>${fmt(avg(days, 'solubleFiber'))}<small> g</small></b><span>soluble</span></div>
-      <div class="kcal"><b>${fmt(avg(days, 'kcal'), 'kcal')}</b><span>kcal</span></div>
-      <div class="protein"><b>${fmt(avg(days, 'protein'))}<small> g</small></b><span>protein</span></div>
+      ${NUTRIENTS.map((x) => `<div class="${x.cls}"><b>${days.some(has(x)) ? fmt(meanOf(x, days), x.key) : '–'}${x.unit ? `<small> ${x.unit}</small>` : ''}</b><span>${x.short}</span></div>`).join('')}
     </div>
-    ${goals.solubleFiberMin ? `<p class="hint">Soluble fiber ≥ ${goals.solubleFiberMin} g on ${sol} of ${full.length} days.</p>` : ''}
   </section>
 
-  <section class="card">
-    <h2><i class="swatch sat"></i> Saturated fat ${useWeeks ? '<small class="muted">weekly average</small>' : '<small class="muted">per day</small>'}</h2>
-    ${barChart(satPts, { goal: goals.satFatMax, goalLabel: `Goal ≤ ${goals.satFatMax} g`, cls: 'sat' })}
-  </section>
-
-  <section class="card">
-    <h2><i class="swatch fiber"></i> Fiber ${useWeeks ? '<small class="muted">weekly average</small>' : '<small class="muted">per day</small>'}</h2>
-    ${barChart(fibPts, { goal: goals.fiberMin, goalLabel: `Goal ≥ ${goals.fiberMin} g`, cls: 'fiber' })}
-  </section>
+  ${focus.map((x) => `<section class="card">
+    <h2><i class="swatch ${x.cls}"></i> ${x.label} <small class="muted">${useWeeks ? 'weekly average' : 'per day'}</small></h2>
+    ${barChart(points(x), { goal: x.limit, goalLabel: `Goal ${goalText(x)}`, cls: x.cls })}
+  </section>`).join('')}
 
   <details class="card">
     <summary><h2>${icon('list', 18)} Every day as a table</h2></summary>
     <div class="table-wrap"><table class="stat-table">
-      <thead><tr><th>Day</th><th>Sat fat</th><th>Fiber</th><th>Soluble</th><th>kcal</th></tr></thead>
+      <thead><tr><th>Day</th>${NUTRIENTS.map((x) => `<th>${x.short}</th>`).join('')}</tr></thead>
       <tbody>${days.slice().reverse().map((d) => `<tr>
         <td><a href="#/log/${d.date}">${esc(short(d.date))}</a></td>
-        <td class="${satOk(d) ? 'ok' : 'bad'}">${fmt(d.t.satFat)} ${satOk(d) ? '✓' : '✗'}</td>
-        <td class="${fibOk(d) ? 'ok' : 'bad'}">${fmt(d.t.fiber)} ${fibOk(d) ? '✓' : '✗'}</td>
-        <td>${fmt(d.t.solubleFiber)}</td><td>${fmt(d.t.kcal, 'kcal')}</td></tr>`).join('')}</tbody>
+        ${NUTRIENTS.map((x) => {
+          const f = focus.find((y) => y.key === x.key);
+          return f && has(f)(d) ? `<td class="${ok(f)(d) ? 'ok' : 'bad'}">${fmt(d.t[x.key], x.key)} ${ok(f)(d) ? '✓' : '✗'}</td>` : `<td>${has(x)(d) ? fmt(d.t[x.key], x.key) : '–'}</td>`;
+        }).join('')}</tr>`).join('')}</tbody>
     </table></div>
   </details>`}`;
 

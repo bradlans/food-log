@@ -86,6 +86,7 @@ export const dayPath = (date) => `log/${date.slice(0, 4)}/${date}.json`;
 export const recipePath = (id) => `recipes/${id}.json`;
 export const FAV_PATH = 'favorites.json';
 export const CONFIG_PATH = 'config.json';
+export const FOODS_PATH = 'foods.json';
 
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
